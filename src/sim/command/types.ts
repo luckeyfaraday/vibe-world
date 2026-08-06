@@ -134,40 +134,54 @@ function isNullableU32(value: unknown): value is number | null {
   return value === null || isU32(value);
 }
 
+function hasOnlyKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
+  return Object.keys(value).every((key) => keys.includes(key));
+}
+
 export function isCommand(value: unknown): value is Command {
   if (!isPlainObject(value) || typeof value.type !== "string") return false;
   switch (value.type) {
     case "Move":
-      return isU32(value.entityId) && isVec3(value.direction) && typeof value.sprint === "boolean";
+      return hasOnlyKeys(value, ["type", "entityId", "direction", "sprint"])
+        && isU32(value.entityId) && isVec3(value.direction) && typeof value.sprint === "boolean";
     case "Look":
-      return isU32(value.entityId) && isFiniteNumber(value.yaw) && isFiniteNumber(value.pitch);
+      return hasOnlyKeys(value, ["type", "entityId", "yaw", "pitch"])
+        && isU32(value.entityId) && isFiniteNumber(value.yaw) && isFiniteNumber(value.pitch);
     case "BreakBlock":
-      return isU32(value.entityId) && isBlockPos(value.position)
+      return hasOnlyKeys(value, ["type", "entityId", "position", "toolSlot"])
+        && isU32(value.entityId) && isBlockPos(value.position)
         && (value.toolSlot === null || isSlot(value.toolSlot));
     case "PlaceBlock":
-      return isU32(value.entityId) && isBlockPos(value.position)
+      return hasOnlyKeys(value, ["type", "entityId", "position", "blockId"])
+        && isU32(value.entityId) && isBlockPos(value.position)
         && typeof value.blockId === "number" && Number.isSafeInteger(value.blockId)
         && value.blockId >= 0 && value.blockId <= 0xffff;
     case "UseItem":
-      return isU32(value.entityId) && isSlot(value.slot);
+      return hasOnlyKeys(value, ["type", "entityId", "slot"])
+        && isU32(value.entityId) && isSlot(value.slot);
     case "Attack":
-      return isU32(value.entityId) && isU32(value.targetId);
+      return hasOnlyKeys(value, ["type", "entityId", "targetId"])
+        && isU32(value.entityId) && isU32(value.targetId);
     case "MoveItem":
-      return isU32(value.entityId)
+      return hasOnlyKeys(value, ["type", "entityId", "fromSlot", "toSlot", "quantity"])
+        && isU32(value.entityId)
         && isSlot(value.fromSlot) && isSlot(value.toSlot)
         && (value.quantity === null || isPositiveInteger(value.quantity));
     case "Craft":
-      return isU32(value.entityId) && typeof value.recipeId === "string" && value.recipeId.length > 0
+      return hasOnlyKeys(value, ["type", "entityId", "recipeId", "quantity"])
+        && isU32(value.entityId) && typeof value.recipeId === "string" && value.recipeId.length > 0
         && isPositiveInteger(value.quantity);
     case "Interact":
-      return isU32(value.entityId) && isNullableU32(value.targetId) && isNullableBlockPos(value.position);
+      return hasOnlyKeys(value, ["type", "entityId", "targetId", "position"])
+        && isU32(value.entityId) && isNullableU32(value.targetId) && isNullableBlockPos(value.position);
     case "DropItem":
-      return isU32(value.entityId) && isSlot(value.slot)
+      return hasOnlyKeys(value, ["type", "entityId", "slot", "quantity"])
+        && isU32(value.entityId) && isSlot(value.slot)
         && isPositiveInteger(value.quantity);
     case "Respawn":
-      return isU32(value.entityId);
+      return hasOnlyKeys(value, ["type", "entityId"]) && isU32(value.entityId);
     case "Tick":
-      return true;
+      return hasOnlyKeys(value, ["type"]);
     default:
       return false;
   }

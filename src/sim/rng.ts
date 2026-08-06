@@ -47,3 +47,22 @@ export function nextEntityId(counter: number): { readonly id: number; readonly c
   const next = u32(id + 1) || 1;
   return { id, counter: next };
 }
+
+/** Allocate the next non-zero ID that is absent from the supplied reservation set. */
+export function allocateEntityId(
+  counter: number,
+  reserved: ReadonlySet<number>,
+): { readonly id: number; readonly counter: number } {
+  const id = nextAvailableEntityIdCounter(counter, reserved);
+  return nextEntityId(id);
+}
+
+/** Find the stable starting counter without consuming an ID. */
+export function nextAvailableEntityIdCounter(counter: number, reserved: ReadonlySet<number>): number {
+  let candidate = (counter >>> 0) || 1;
+  for (let attempts = 0; attempts <= 0xffff_ffff; attempts += 1) {
+    if (!reserved.has(candidate)) return candidate;
+    candidate = nextEntityId(candidate).counter;
+  }
+  throw new RangeError("no free u32 entity IDs remain");
+}
