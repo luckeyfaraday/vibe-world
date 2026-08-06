@@ -36,6 +36,11 @@ export class VoxelWorld implements World {
     return this.currentTick;
   }
 
+  /** Number of generated sub-chunks currently resident in memory. */
+  get loadedChunkCount(): number {
+    return this.chunks.size;
+  }
+
   setTick(tick: number): void {
     if (!Number.isSafeInteger(tick) || tick < this.currentTick) {
       throw new RangeError("world ticks must be safe integers and monotonic");

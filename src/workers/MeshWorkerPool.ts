@@ -24,10 +24,10 @@ export class MeshWorkerPool {
 
   constructor(
     size = Math.max(1, Math.min(4, (globalThis.navigator?.hardwareConcurrency ?? 4) - 1)),
-    factory: WorkerFactory = () => new Worker(new URL("./mesh.worker.ts", import.meta.url), { type: "module" }),
+    private readonly factory: WorkerFactory = () => new Worker(new URL("./mesh.worker.ts", import.meta.url), { type: "module" }),
   ) {
     if (!Number.isInteger(size) || size < 1) throw new RangeError("worker pool size must be a positive integer");
-    this.workers = Array.from({ length: size }, () => this.createWorker(factory));
+    this.workers = Array.from({ length: size }, () => this.createWorker());
   }
 
   get pending(): number {
@@ -53,10 +53,16 @@ export class MeshWorkerPool {
     }
   }
 
-  private createWorker(factory: WorkerFactory): PoolWorker {
-    const worker = factory();
+  private createWorker(): PoolWorker {
+    const worker = this.factory();
     const slot: PoolWorker = { worker, active: null };
+    this.listen(slot, worker);
+    return slot;
+  }
+
+  private listen(slot: PoolWorker, worker: Worker): void {
     worker.onmessage = (event: MessageEvent<MeshWorkerResponse>) => {
+      if (slot.worker !== worker) return;
       const entry = slot.active;
       if (!entry || event.data.id !== entry.id) return;
       slot.active = null;
@@ -65,12 +71,25 @@ export class MeshWorkerPool {
       this.dispatch();
     };
     worker.onerror = (event) => {
-      const entry = slot.active;
-      slot.active = null;
-      entry?.reject(new Error(event.message || "meshing worker failed"));
+      if (slot.worker !== worker) return;
+      event.preventDefault?.();
+      this.replaceFailedWorker(slot, new Error(event.message || "meshing worker failed"));
       this.dispatch();
     };
-    return slot;
+  }
+
+  private replaceFailedWorker(slot: PoolWorker, error: Error): void {
+    const failed = slot.worker;
+    const entry = slot.active;
+    slot.active = null;
+    failed.onmessage = null;
+    failed.onerror = null;
+    failed.terminate();
+    entry?.reject(error);
+    if (this.stopped) return;
+    const replacement = this.factory();
+    slot.worker = replacement;
+    this.listen(slot, replacement);
   }
 
   private dispatch(): void {
@@ -88,7 +107,12 @@ export class MeshWorkerPool {
         entry.input.tables.group.buffer,
         entry.input.tables.textureLayers.buffer,
       ];
-      slot.worker.postMessage(request, transfers);
+      try {
+        slot.worker.postMessage(request, transfers);
+      } catch (error) {
+        this.replaceFailedWorker(slot, error instanceof Error ? error : new Error(String(error)));
+        this.dispatch();
+      }
     }
   }
 }

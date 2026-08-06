@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { CHUNK_SIZE, COLUMN_HEIGHT } from "../../sim/world/constants";
+import { CHUNK_SIZE, COLUMN_HEIGHT, WORLD_EXTENT } from "../../sim/world/constants";
 import { PaletteSubChunk } from "../../sim/world/palette";
 import type { BlockRegistry, ChunkPos } from "../../sim/world/types";
 import { chunkKey, VoxelWorld, worldToChunk } from "../../sim/world/world";
@@ -95,6 +95,10 @@ export class ChunkStreamer {
     return this.uploadQueue.length;
   }
 
+  get loadingCount(): number {
+    return this.loading.size;
+  }
+
   /** Call once per animation frame. Upload work is capped by count and elapsed time. */
   update(camera: THREE.Camera): CullingStats {
     if (this.disposed) throw new Error("chunk streamer is disposed");
@@ -114,11 +118,16 @@ export class ChunkStreamer {
     if (this.disposed) return;
     this.disposed = true;
     this.unsubscribe();
-    for (const resident of this.resident.values()) this.disposeResident(resident);
+    for (const resident of this.resident.values()) {
+      this.disposeResident(resident);
+      this.world.unloadChunk(resident.position);
+      this.loader.unload?.(resident.position, resident.chunk);
+    }
     this.resident.clear();
     this.desired.clear();
     this.loadQueue.length = 0;
     this.remeshQueue.length = 0;
+    this.remeshQueued.clear();
     this.uploadQueue.length = 0;
   }
 
@@ -128,12 +137,16 @@ export class ChunkStreamer {
     this.centerCz = cz;
     const next = new Set<string>();
     const requests: LoadRequest[] = [];
+    const columnWidth = WORLD_EXTENT / CHUNK_SIZE;
     for (let dz = -this.radius; dz <= this.radius; dz += 1) {
       for (let dx = -this.radius; dx <= this.radius; dx += 1) {
         const columnDistance = Math.sqrt(dx * dx + dz * dz);
         if (columnDistance > this.radius) continue;
+        const requestCx = cx + dx;
+        const requestCz = cz + dz;
+        if (requestCx < 0 || requestCx >= columnWidth || requestCz < 0 || requestCz >= columnWidth) continue;
         for (let cy = 0; cy < COLUMN_HEIGHT; cy += 1) {
-          const position = { cx: cx + dx, cy, cz: cz + dz };
+          const position = { cx: requestCx, cy, cz: requestCz };
           const key = chunkKey(position.cx, position.cy, position.cz);
           next.add(key);
           const distance = Math.sqrt(columnDistance * columnDistance + (cy - cameraCy) ** 2);
@@ -167,34 +180,54 @@ export class ChunkStreamer {
         continue;
       }
       this.loading.add(key);
-      Promise.resolve(this.loader.load(request.position)).then((chunk) => {
-        this.loading.delete(key);
+      let retry = false;
+      void Promise.resolve().then(() => this.loader.load(request.position)).then((chunk) => {
         if (this.disposed || !this.desired.has(key)) {
           this.loader.unload?.(request.position, chunk);
           return;
         }
-        if (!this.world.loadChunk(request.position, chunk)) return;
-        const object = new THREE.Group();
-        object.position.set(
-          request.position.cx * CHUNK_SIZE,
-          request.position.cy * CHUNK_SIZE,
-          request.position.cz * CHUNK_SIZE,
-        );
-        object.frustumCulled = false;
-        this.scene.add(object);
-        this.resident.set(key, {
-          position: request.position,
-          chunk,
-          object,
-          connectivity: new Uint8Array(6),
-          drawCallCount: 0,
-          meshVersion: 0,
-        });
-        this.queueRemesh(key);
-        this.queueLoadedNeighbours(request.position);
+        let object: THREE.Group | undefined;
+        try {
+          if (!this.world.loadChunk(request.position, chunk)) {
+            this.loader.unload?.(request.position, chunk);
+            return;
+          }
+          object = new THREE.Group();
+          object.position.set(
+            request.position.cx * CHUNK_SIZE,
+            request.position.cy * CHUNK_SIZE,
+            request.position.cz * CHUNK_SIZE,
+          );
+          object.frustumCulled = false;
+          this.scene.add(object);
+          this.resident.set(key, {
+            position: request.position,
+            chunk,
+            object,
+            connectivity: new Uint8Array(6),
+            drawCallCount: 0,
+            meshVersion: 0,
+          });
+          this.queueRemesh(key);
+          this.queueLoadedNeighbours(request.position);
+        } catch (error) {
+          this.resident.delete(key);
+          if (object) this.scene.remove(object);
+          try {
+            this.world.unloadChunk(request.position);
+          } finally {
+            this.loader.unload?.(request.position, chunk);
+          }
+          throw error;
+        }
       }).catch((error: unknown) => {
-        this.loading.delete(key);
         console.error("chunk load failed", request.position, error);
+        retry = true;
+      }).finally(() => {
+        this.loading.delete(key);
+        if (retry && !this.disposed && this.desired.has(key) && !this.resident.has(key)) {
+          this.queueLoad(request);
+        }
       });
     }
   }
@@ -213,7 +246,10 @@ export class ChunkStreamer {
       const input = buildMeshingInput(this.world, resident.position, this.definitions);
       void this.workers.mesh(input).then((result) => {
         if (this.resident.get(key)?.meshVersion === version) this.uploadQueue.push({ key, version, result });
-      }).catch((error: unknown) => console.error("chunk mesh failed", resident.position, error));
+      }).catch((error: unknown) => {
+        console.error("chunk mesh failed", resident.position, error);
+        if (this.resident.get(key)?.meshVersion === version) this.queueRemesh(key);
+      });
     }
   }
 
@@ -252,6 +288,14 @@ export class ChunkStreamer {
     if (this.remeshQueued.has(key) || !this.resident.has(key)) return;
     this.remeshQueued.add(key);
     this.remeshQueue.push(key);
+  }
+
+  private queueLoad(request: LoadRequest): void {
+    const key = chunkKey(request.position.cx, request.position.cy, request.position.cz);
+    if (this.loadQueue.some(({ position }) => chunkKey(position.cx, position.cy, position.cz) === key)) return;
+    const insertion = this.loadQueue.findIndex(({ distance }) => distance > request.distance);
+    if (insertion === -1) this.loadQueue.push(request);
+    else this.loadQueue.splice(insertion, 0, request);
   }
 
   private queueLoadedNeighbours(position: ChunkPos): void {
