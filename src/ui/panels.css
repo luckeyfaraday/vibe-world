@@ -1,0 +1,779 @@
+/**
+ * Screens — inventory, crafting, container, death — plus the slot, tooltip and
+ * cursor-stack primitives they share.
+ *
+ * Layout target is the spec sheet's CHARACTER & PROGRESSION card and its
+ * CRAFTING / INVENTORY thumbnails: sunken slot wells in a dark rounded tray,
+ * chunky icons, counts bottom-right, the grid → arrow → result reading left to
+ * right.
+ *
+ * Every colour, radius, spacing and duration below resolves to a token from
+ * tokens.css. If a value is missing here, it is missing there.
+ */
+
+[hidden] {
+  display: none !important;
+}
+
+/* Screen shell ---------------------------------------------------------------
+   Fixed, scrimmed, centred. The world stays visible behind it: this is a game
+   panel, not a document. */
+
+.screen {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  place-items: center;
+  padding: calc(var(--hud-gap) + var(--safe-t)) calc(var(--hud-gap) + var(--safe-r))
+    calc(var(--hud-gap) + var(--safe-b)) calc(var(--hud-gap) + var(--safe-l));
+  background: var(--scrim);
+  backdrop-filter: blur(calc(var(--hud-unit) * 0.35));
+  font-family: var(--font);
+  font-size: var(--fs-md);
+  color: var(--ink);
+  user-select: none;
+  -webkit-user-select: none;
+  animation: screen-in var(--t-fast) ease-out both;
+}
+
+.screen__panel {
+  max-height: 100%;
+  overflow: auto;
+  background: var(--panel);
+  border: var(--hairline) solid var(--edge);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-panel);
+  animation: panel-in var(--t-slow) cubic-bezier(0.2, 0.9, 0.3, 1) both;
+}
+
+.screen__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--hud-gap);
+  padding: var(--hud-pad) calc(var(--hud-pad) * 1.4);
+  border-bottom: var(--hairline) solid var(--edge);
+}
+
+.screen__title {
+  margin: 0;
+  font-size: var(--fs-lg);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.screen__close {
+  width: calc(var(--hud-unit) * 2);
+  height: calc(var(--hud-unit) * 2);
+  border-radius: var(--radius);
+  border: var(--hairline) solid var(--edge);
+  background: var(--surface-raised);
+  color: var(--ink-dim);
+  font-size: var(--fs-sm);
+  line-height: 1;
+  cursor: pointer;
+  transition: color var(--t-fast) ease-out, border-color var(--t-fast) ease-out;
+}
+
+.screen__close:hover {
+  color: var(--ink);
+  border-color: var(--edge-strong);
+}
+
+.screen__body {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--hud-gap) * 1.1);
+  padding: calc(var(--hud-pad) * 1.4);
+}
+
+.screen__hint {
+  margin: 0;
+  font-size: var(--fs-xs);
+  color: var(--ink-faint);
+  letter-spacing: 0.04em;
+  text-align: center;
+}
+
+.section__label {
+  font-size: var(--fs-xs);
+  color: var(--ink-faint);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+@keyframes screen-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(calc(var(--hud-unit) * 0.8)) scale(0.985);
+  }
+}
+
+/* Slots ----------------------------------------------------------------------
+   Same well as the HUD hotbar, made interactive: it is a real button, so the
+   keyboard gets it for free. */
+
+button.slot {
+  appearance: none;
+  margin: 0;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.slot--cell {
+  background: var(--well);
+  box-shadow: inset 0 var(--hairline) calc(var(--hud-unit) * 0.25) var(--panel-inset);
+}
+
+.slot--cell:hover,
+.slot--cell:focus-visible {
+  background: var(--hover);
+  border-color: var(--edge-strong);
+}
+
+.slot--cell:focus-visible {
+  outline: var(--rule) solid var(--focus-ring);
+  outline-offset: var(--hairline);
+}
+
+.slot--cell[data-filled="true"] {
+  background: var(--surface-raised);
+}
+
+/* Rejected drop: a short shove, because a silent no-op reads as a broken UI. */
+.slot--cell[data-reject="true"] {
+  animation: slot-reject var(--t-slow) ease-out;
+  border-color: var(--danger);
+}
+
+@keyframes slot-reject {
+  25% {
+    transform: translateX(calc(var(--hud-unit) * -0.22));
+  }
+  75% {
+    transform: translateX(calc(var(--hud-unit) * 0.22));
+  }
+}
+
+.slot__durability[data-band="good"] i {
+  background: var(--stamina);
+}
+.slot__durability[data-band="warn"] i {
+  background: var(--food);
+}
+.slot__durability[data-band="low"] i {
+  background: var(--danger);
+}
+
+.slots {
+  display: grid;
+  grid-template-columns: repeat(var(--columns), var(--slot));
+  gap: calc(var(--hud-gap) * 0.34);
+  padding: calc(var(--hud-pad) * 0.6);
+  background: var(--panel-inset);
+  border: var(--hairline) solid var(--edge);
+  border-radius: var(--radius);
+  width: max-content;
+}
+
+/* The hotbar row is the same nine slots the HUD shows — marked, not re-styled. */
+.slots--hotbar {
+  border-color: var(--edge-strong);
+}
+
+/* Backpack + hotbar ---------------------------------------------------------- */
+
+.backpack {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--hud-gap) * 0.4);
+  align-items: center;
+}
+
+.backpack .section__label {
+  align-self: flex-start;
+}
+
+/* Inventory screen ----------------------------------------------------------- */
+
+.inv-top {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: calc(var(--hud-gap) * 1.4);
+  align-items: start;
+}
+
+.character {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: calc(var(--hud-gap) * 1.2);
+  align-items: start;
+}
+
+.doll {
+  display: grid;
+  grid-template-columns: auto auto auto;
+  gap: calc(var(--hud-gap) * 0.5);
+  align-items: center;
+  padding: var(--hud-pad);
+  background: var(--panel-inset);
+  border: var(--hairline) solid var(--edge);
+  border-radius: var(--radius);
+}
+
+.equip-col {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--hud-gap) * 0.4);
+}
+
+.equip {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--hud-gap) * 0.4);
+}
+
+.equip-col--right .equip {
+  flex-direction: row-reverse;
+}
+
+.equip__label {
+  min-width: calc(var(--hud-unit) * 4.4);
+  font-size: var(--fs-xs);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+}
+
+.equip-col--left .equip__label {
+  text-align: right;
+}
+
+/* An empty equipment slot names itself, so the panel reads before it is full. */
+.slot--equip {
+  border-style: dashed;
+}
+
+.slot--equip[data-filled="true"] {
+  border-style: solid;
+  border-color: var(--edge-strong);
+}
+
+/* Paper doll ------------------------------------------------------------------
+   Blocky on purpose: the same voxel silhouette the spec sheet's player model
+   uses, assembled from boxes so equipping a piece can re-tint it. */
+
+.avatar {
+  position: relative;
+  width: calc(var(--hud-unit) * 9);
+  height: calc(var(--hud-unit) * 15);
+  background: linear-gradient(180deg, transparent 60%, var(--panel-inset) 100%);
+}
+
+.avatar i {
+  position: absolute;
+  display: block;
+  border-radius: calc(var(--radius) * 0.3);
+}
+
+.avatar__hair {
+  left: 28%;
+  top: 2%;
+  width: 44%;
+  height: 7%;
+  background: var(--hair);
+}
+.avatar__head {
+  left: 30%;
+  top: 7%;
+  width: 40%;
+  height: 17%;
+  background: var(--skin);
+}
+.avatar__face {
+  left: 36%;
+  top: 15%;
+  width: 28%;
+  height: 4%;
+  background: var(--cloth-dark);
+}
+.avatar__torso {
+  left: 27%;
+  top: 25%;
+  width: 46%;
+  height: 26%;
+  background: var(--cloth);
+}
+.avatar__belt {
+  left: 27%;
+  top: 51%;
+  width: 46%;
+  height: 5%;
+  background: var(--leather-dark);
+}
+.avatar__arm-l {
+  left: 11%;
+  top: 26%;
+  width: 15%;
+  height: 22%;
+  background: var(--cloth-dark);
+}
+.avatar__arm-r {
+  right: 11%;
+  top: 26%;
+  width: 15%;
+  height: 22%;
+  background: var(--cloth-dark);
+}
+.avatar__hand-l {
+  left: 11%;
+  top: 48%;
+  width: 15%;
+  height: 7%;
+  background: var(--skin-shade);
+}
+.avatar__hand-r {
+  right: 11%;
+  top: 48%;
+  width: 15%;
+  height: 7%;
+  background: var(--skin-shade);
+}
+.avatar__leg-l {
+  left: 30%;
+  top: 56%;
+  width: 18%;
+  height: 30%;
+  background: var(--cloth-dark);
+}
+.avatar__leg-r {
+  right: 30%;
+  top: 56%;
+  width: 18%;
+  height: 30%;
+  background: var(--cloth-dark);
+}
+.avatar__boot-l {
+  left: 28%;
+  top: 86%;
+  width: 20%;
+  height: 9%;
+  background: var(--leather-dark);
+}
+.avatar__boot-r {
+  right: 28%;
+  top: 86%;
+  width: 20%;
+  height: 9%;
+  background: var(--leather-dark);
+}
+
+/* Equipped gear re-tints the part it covers. */
+.avatar[data-helmet="true"] .avatar__hair {
+  background: var(--leather);
+  box-shadow: 0 0 0 var(--hairline) var(--accent);
+}
+.avatar[data-chest="true"] .avatar__torso,
+.avatar[data-chest="true"] .avatar__arm-l,
+.avatar[data-chest="true"] .avatar__arm-r {
+  background: var(--leather);
+}
+.avatar[data-legs="true"] .avatar__leg-l,
+.avatar[data-legs="true"] .avatar__leg-r {
+  background: var(--leather);
+}
+.avatar[data-boots="true"] .avatar__boot-l,
+.avatar[data-boots="true"] .avatar__boot-r {
+  background: var(--leather);
+  box-shadow: 0 0 0 var(--hairline) var(--accent);
+}
+.avatar[data-weapon="true"] .avatar__hand-r {
+  background: var(--steel);
+}
+.avatar[data-offhand="true"] .avatar__hand-l {
+  background: var(--leather);
+}
+.avatar[data-accessory="true"] .avatar__belt {
+  background: var(--accent);
+}
+
+/* Stats ----------------------------------------------------------------------- */
+
+.stats {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--hud-gap) * 0.35);
+  min-width: calc(var(--hud-unit) * 17);
+}
+
+.stats__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--hud-gap);
+  margin-bottom: calc(var(--hud-gap) * 0.3);
+}
+
+.stats__name {
+  font-size: var(--fs-lg);
+  font-weight: 700;
+}
+
+.stats__level {
+  font-size: var(--fs-sm);
+  color: var(--accent);
+}
+
+.stats__eyebrow {
+  margin-top: calc(var(--hud-gap) * 0.6);
+  font-size: var(--fs-xs);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+}
+
+.stat {
+  display: grid;
+  grid-template-columns: calc(var(--hud-unit) * 4.6) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: calc(var(--hud-gap) * 0.5);
+  font-size: var(--fs-sm);
+}
+
+.stat__label {
+  color: var(--ink-dim);
+}
+
+.stat__value {
+  color: var(--ink-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.attributes {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: calc(var(--hud-gap) * 0.2) var(--hud-gap);
+  margin: 0;
+  font-size: var(--fs-sm);
+}
+
+.attributes dt {
+  color: var(--ink-dim);
+  letter-spacing: 0.04em;
+}
+
+.attributes dd {
+  margin: 0;
+  text-align: right;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Crafting -------------------------------------------------------------------- */
+
+.craft {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--hud-gap) * 0.4);
+}
+
+.craft__row {
+  display: flex;
+  align-items: center;
+  gap: var(--hud-gap);
+  padding: var(--hud-pad);
+  background: var(--panel-inset);
+  border: var(--hairline) solid var(--edge);
+  border-radius: var(--radius);
+}
+
+.craft__grid {
+  background: transparent;
+  border: 0;
+  padding: 0;
+}
+
+.craft__arrow::before {
+  content: "→";
+  font-size: var(--fs-xl);
+  line-height: 1;
+  color: var(--ink-faint);
+  transition: color var(--t-fast) ease-out;
+}
+
+.craft[data-ready="true"] .craft__arrow::before {
+  color: var(--accent);
+}
+
+.craft__out {
+  display: grid;
+  place-items: center;
+  padding: calc(var(--hud-pad) * 0.5);
+  border: var(--hairline) solid var(--edge);
+  border-radius: var(--radius);
+  background: var(--well);
+}
+
+.slot--result {
+  width: var(--slot-lg);
+  height: var(--slot-lg);
+}
+
+/* A live recipe glows. This is the only "something is ready" signal on screen. */
+.craft[data-ready="true"] .craft__out {
+  border-color: var(--accent);
+  box-shadow: 0 0 calc(var(--hud-unit) * 0.9) var(--glow-accent);
+}
+
+/* Container -------------------------------------------------------------------- */
+
+.screen[data-screen="container"] .screen__body,
+.screen[data-screen="workbench"] .screen__body {
+  align-items: center;
+}
+
+.screen[data-screen="container"] .section__label,
+.screen[data-screen="workbench"] .section__label {
+  align-self: flex-start;
+}
+
+/* Tooltip ----------------------------------------------------------------------- */
+
+.tooltip {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 40;
+  max-width: var(--tip-width);
+  padding: calc(var(--hud-pad) * 0.8) var(--hud-pad);
+  background: var(--surface-strong);
+  border: var(--hairline) solid var(--edge-strong);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-lift);
+  font-family: var(--font);
+  font-size: var(--fs-sm);
+  color: var(--ink);
+  pointer-events: none;
+  animation: screen-in var(--t-fast) ease-out both;
+}
+
+/* Zero-height probe: its width is how the positioner learns --tip-margin. */
+.tooltip__gap {
+  display: block;
+  width: var(--tip-margin);
+  height: 0;
+}
+
+.tooltip__body {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--hud-gap) * 0.25);
+}
+
+.tooltip__name {
+  font-weight: 700;
+  font-size: var(--fs-md);
+  color: var(--ink);
+}
+
+.tooltip__name[data-kind="tool"],
+.tooltip__name[data-kind="weapon"],
+.tooltip__name[data-kind="armour"] {
+  color: var(--accent-bright);
+}
+
+.tooltip__kind {
+  font-size: var(--fs-xs);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+}
+
+.tooltip__blurb {
+  color: var(--ink-dim);
+}
+
+.tooltip__count {
+  color: var(--ink-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.tooltip__wear {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--hud-gap) * 0.5);
+  color: var(--ink-dim);
+  font-size: var(--fs-xs);
+}
+
+.wear {
+  width: calc(var(--hud-unit) * 5);
+  height: calc(var(--hud-unit) * 0.4);
+  border-radius: var(--radius-pill);
+  background: var(--well);
+  overflow: hidden;
+}
+
+.wear i {
+  display: block;
+  height: 100%;
+}
+
+.wear[data-band="good"] i {
+  background: var(--stamina);
+}
+.wear[data-band="warn"] i {
+  background: var(--food);
+}
+.wear[data-band="low"] i {
+  background: var(--danger);
+}
+
+/* Cursor stack -------------------------------------------------------------------
+   The held stack rides above everything and never eats a pointer event, so the
+   slot under the pointer is always the drop target. */
+
+.drag-ghost {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 30;
+  width: var(--slot);
+  height: var(--slot);
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  filter: drop-shadow(0 calc(var(--hud-unit) * 0.2) calc(var(--hud-unit) * 0.4) var(--panel-inset));
+  transform: translate3d(0, 0, 0);
+}
+
+.drag-ghost__icon {
+  width: 82%;
+  height: 82%;
+  image-rendering: pixelated;
+}
+
+.drag-ghost .slot__count {
+  color: var(--ink);
+}
+
+/* Death ------------------------------------------------------------------------- */
+
+.screen--death {
+  background: var(--scrim);
+}
+
+.screen--death::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--scrim-death);
+}
+
+.screen__panel--death {
+  position: relative;
+  background: var(--surface-strong);
+  border-color: var(--danger);
+  text-align: center;
+  min-width: calc(var(--hud-unit) * 26);
+}
+
+.screen__panel--death .screen__header {
+  display: none;
+}
+
+.screen__panel--death .screen__body {
+  align-items: center;
+  gap: calc(var(--hud-gap) * 0.6);
+  padding: calc(var(--hud-pad) * 2.4) calc(var(--hud-pad) * 2);
+}
+
+.death__title {
+  font-size: var(--fs-2xl);
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--danger-bright);
+  text-shadow: 0 calc(var(--hud-unit) * 0.1) calc(var(--hud-unit) * 0.5) var(--panel-inset);
+}
+
+.death__cause {
+  margin: 0;
+  font-size: var(--fs-lg);
+  color: var(--ink);
+}
+
+.death__detail {
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--ink-dim);
+}
+
+.death__where {
+  margin: 0;
+  font-size: var(--fs-xs);
+  color: var(--ink-faint);
+  letter-spacing: 0.06em;
+}
+
+/* Buttons ------------------------------------------------------------------------ */
+
+.btn {
+  appearance: none;
+  padding: calc(var(--hud-pad) * 0.7) calc(var(--hud-pad) * 2);
+  border-radius: var(--radius);
+  border: var(--hairline) solid var(--edge-strong);
+  background: var(--surface-raised);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+  transition:
+    transform var(--t-fast) ease-out,
+    box-shadow var(--t-fast) ease-out;
+}
+
+.btn:hover {
+  transform: translateY(calc(var(--hud-unit) * -0.1));
+}
+
+.btn:focus-visible {
+  outline: var(--rule) solid var(--focus-ring);
+  outline-offset: var(--hairline);
+}
+
+.btn--primary {
+  background: var(--accent);
+  border-color: var(--accent-bright);
+  color: var(--surface-strong);
+  margin-top: calc(var(--hud-gap) * 0.5);
+  box-shadow: 0 0 calc(var(--hud-unit) * 1.2) var(--glow-accent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .screen,
+  .screen__panel,
+  .tooltip,
+  .slot--cell[data-reject="true"] {
+    animation-duration: 1ms;
+  }
+
+  .btn,
+  .slot--cell,
+  .screen__close,
+  .craft__arrow::before {
+    transition: none;
+  }
+}
