@@ -130,3 +130,9 @@ reported done, the orchestrator:
 4. Compares visuals against `references/` by eye
 
 Orchestrator verification outranks the reviewer's score.
+
+**The visual gate is a stop condition, not a note.** For any milestone a player
+looks at, step 4 is a direct side-by-side against `references/` at the bar set
+in `docs/ART-DIRECTION.md` — 9/10 the same. Below that bar the milestone is not
+done regardless of its score, the loop continues, and the specific failing rows
+of that table become the findings folded into the next brief.

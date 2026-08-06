@@ -98,6 +98,31 @@ elements per the sheet: health/level, quest tracker, minimap, hotbar, quick info
 
 ---
 
+## The visual gate — binding
+
+**A milestone touching anything a player looks at is not done until a screenshot
+of the running game, placed side by side with a reference still, reads 9/10 the
+same.** A passing reviewer score does not satisfy this. Tests passing does not
+satisfy this. The comparison is made against `references/`, by eye, on a real
+GPU, and it either holds or the loop continues.
+
+"9/10 the same" means matching on the things §"The five things that carry the
+look" lists, judged in a direct A/B:
+
+| Checked | Fails if |
+|---|---|
+| Contact shading | Corners, overhangs and concave joins are flat; no AO darkening |
+| Depth | Hard horizon line; far terrain the same value as near terrain |
+| Material | Untextured or flat-colour blocks; no grain, mortar, chips or moss |
+| Ground density | Bare walkable surfaces; no flowers, ferns, mushrooms, litter |
+| Silhouette | Nothing breaks the horizon — no tower, cliff, ruin or tree line |
+| Colour | One green; regions not distinguishable by palette |
+| Light temperature | Interiors the same temperature as exteriors |
+
+Judge the *whole frame*, not a feature checklist: if a stranger shown both
+images would call them the same game, it passes. If they would call one a tech
+demo, it does not — and that is the current state, so the bar is real.
+
 ## Anti-patterns
 
 Straight from `LOOK-AND-FEEL.md §12`, and each one fails visual review:
