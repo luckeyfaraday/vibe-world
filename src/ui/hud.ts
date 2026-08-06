@@ -10,13 +10,11 @@
 import "./tokens.css";
 import "./hud.css";
 import { iconFor } from "./icons";
+import { el, pct } from "./dom";
+import type { ItemStack } from "./items";
 
-export interface HotbarSlot {
-  readonly itemId: string;
-  readonly count: number;
-  /** 0–1, or null for items that do not wear out. */
-  readonly durability: number | null;
-}
+/** The hotbar shows the same stacks the inventory screens move around. */
+export type HotbarSlot = ItemStack;
 
 export interface QuestObjective {
   readonly text: string;
@@ -49,18 +47,6 @@ export interface Toast {
 const HOTBAR_SLOTS = 9;
 const TOAST_MS = 3200;
 const MAX_TOASTS = 5;
-
-const el = <K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  className?: string,
-): HTMLElementTagNameMap[K] => {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  return node;
-};
-
-const pct = (current: number, max: number): string =>
-  `${Math.max(0, Math.min(1, max > 0 ? current / max : 0)) * 100}%`;
 
 /** Builds the HUD DOM once and mutates it in place; no re-render churn. */
 export class Hud {

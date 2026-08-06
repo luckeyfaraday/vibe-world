@@ -77,6 +77,62 @@ export const ICONS: Readonly<Record<string, string>> = {
       rect(4, 8, 3, 3, "#5f3d22") +
       rect(9, 8, 3, 3, "#5f3d22"),
   ),
+
+  /* Added for the inventory/crafting screens: the tool ladder's inputs, the
+     seven equipment slots' contents, and the rest of the Alpha block set. */
+  grass: svg(rect(2, 4, 12, 9, "#7a5738") + rect(2, 3, 12, 3, "#5f8b3a") + rect(2, 3, 12, 1, "#75a648")),
+  sand: svg(rect(2, 4, 12, 9, "#d8c48c") + rect(5, 6, 3, 2, "#e6d5a4") + rect(9, 9, 2, 2, "#c4ad74")),
+  gravel: svg(
+    rect(2, 4, 12, 9, "#7d7a76") + rect(4, 5, 3, 3, "#9a9691") + rect(9, 8, 3, 3, "#615e5b"),
+  ),
+  glass: svg(rect(2, 3, 12, 10, "#9fc7d6") + rect(3, 4, 5, 4, "#cfe6ef") + rect(2, 3, 12, 1, "#e8f4f8")),
+  stick: svg(rect(6, 2, 2, 5, HANDLE) + rect(7, 6, 2, 5, HANDLE_DARK) + rect(8, 10, 2, 4, HANDLE)),
+  coal: svg(rect(4, 5, 8, 7, "#26282b") + rect(5, 6, 3, 2, "#43464a")),
+  iron_ingot: svg(rect(3, 6, 10, 5, "#cfd5db") + rect(4, 6, 8, 2, "#eef2f6") + rect(3, 10, 10, 1, "#98a0a8")),
+  soft_leather: svg(
+    rect(3, 4, 10, 8, "#a3703f") + rect(4, 5, 8, 2, "#bd8850") + rect(3, 11, 10, 1, "#7d5530"),
+  ),
+  plant_fiber: svg(
+    rect(4, 3, 2, 11, "#7fa04a") + rect(8, 2, 2, 12, "#93b85a") + rect(11, 5, 2, 9, "#6d8c3e"),
+  ),
+  bread: svg(rect(2, 5, 12, 7, "#c08a45") + rect(3, 6, 10, 2, "#d9a45f") + rect(5, 5, 2, 1, "#8f6330")),
+  fruit_salad: svg(
+    rect(3, 8, 10, 6, "#a9793f") +
+      rect(4, 5, 3, 3, "#c4382f") +
+      rect(7, 4, 3, 3, "#e2b23a") +
+      rect(10, 6, 3, 3, "#5b7f34"),
+  ),
+  helmet_leather: svg(
+    rect(3, 4, 10, 5, "#8a5a34") + rect(3, 3, 10, 2, "#a9793f") + rect(4, 9, 3, 2, "#6b4526") + rect(9, 9, 3, 2, "#6b4526"),
+  ),
+  chest_leather: svg(
+    rect(4, 3, 8, 10, "#8a5a34") +
+      rect(2, 4, 2, 5, "#6b4526") +
+      rect(12, 4, 2, 5, "#6b4526") +
+      rect(6, 6, 4, 3, "#c9a227"),
+  ),
+  legs_leather: svg(
+    rect(4, 2, 8, 4, "#8a5a34") + rect(4, 6, 3, 8, "#7a4f2d") + rect(9, 6, 3, 8, "#7a4f2d"),
+  ),
+  boots_leather: svg(
+    rect(3, 5, 4, 6, "#8a5a34") +
+      rect(9, 5, 4, 6, "#8a5a34") +
+      rect(2, 11, 5, 3, "#5f3d22") +
+      rect(9, 11, 5, 3, "#5f3d22"),
+  ),
+  shield_wood: svg(
+    rect(3, 2, 10, 9, "#a9793f") +
+      rect(5, 11, 6, 3, "#8a5a34") +
+      rect(4, 3, 8, 2, "#c9a227") +
+      rect(7, 5, 2, 6, "#7d5628"),
+  ),
+  ring_luck: svg(
+    rect(5, 5, 6, 2, "#d8b04a") +
+      rect(4, 7, 2, 4, "#d8b04a") +
+      rect(10, 7, 2, 4, "#d8b04a") +
+      rect(5, 11, 6, 2, "#d8b04a") +
+      rect(7, 2, 2, 3, "#63d1e0"),
+  ),
 };
 
 /** Icon for an item id, with a neutral placeholder for anything unmapped. */

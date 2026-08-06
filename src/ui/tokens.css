@@ -46,15 +46,58 @@
 
   /* Form ------------------------------------------------------------------- */
   --radius: calc(var(--hud-unit) * 0.5);
+  --radius-lg: calc(var(--hud-unit) * 0.9);
   --radius-pill: 999px;
   --slot: calc(var(--hud-unit) * 3.4);
+  --slot-lg: calc(var(--hud-unit) * 4.4);
+  --hairline: 1px;
+  --rule: calc(var(--hud-unit) * 0.14);
   --shadow: 0 calc(var(--hud-unit) * 0.15) calc(var(--hud-unit) * 0.9) rgba(0, 0, 0, 0.45);
+  --shadow-panel: 0 calc(var(--hud-unit) * 1.1) calc(var(--hud-unit) * 3) rgba(0, 0, 0, 0.6);
+  --shadow-lift: 0 calc(var(--hud-unit) * 0.5) calc(var(--hud-unit) * 1.2) rgba(0, 0, 0, 0.55);
 
   /* Type ------------------------------------------------------------------- */
   --font: ui-rounded, "Segoe UI Rounded", "SF Pro Rounded", system-ui, sans-serif;
+  --fs-xs: calc(var(--hud-unit) * 0.68);
   --fs-sm: calc(var(--hud-unit) * 0.82);
   --fs-md: calc(var(--hud-unit) * 1);
   --fs-lg: calc(var(--hud-unit) * 1.22);
+  --fs-xl: calc(var(--hud-unit) * 1.7);
+  --fs-2xl: calc(var(--hud-unit) * 2.9);
+
+  /* Screens — the full-window surfaces (inventory, crafting, chest, death) --
+     A screen is the HUD's chrome turned up: the same charcoal and lantern gold,
+     but opaque enough to read a 45-slot grid over a bright noon sky, and sat on
+     a scrim so the world reads as "paused behind glass" rather than covered. */
+  --scrim: rgba(6, 8, 11, 0.62);
+  --scrim-death: rgba(52, 9, 7, 0.5);
+  --panel: rgba(20, 23, 29, 0.95);
+  --panel-inset: rgba(0, 0, 0, 0.3);
+  --well: rgba(0, 0, 0, 0.38);
+  --hover: rgba(255, 236, 200, 0.1);
+  --focus-ring: var(--accent-bright);
+  --danger: var(--hp);
+  --danger-bright: var(--hp-bright);
+  --glow-accent: rgba(240, 180, 90, 0.35);
+
+  /* Tooltip — margin doubles as the viewport keep-out the positioner reads --- */
+  --tip-margin: calc(var(--hud-unit) * 0.7);
+  --tip-width: calc(var(--hud-unit) * 17);
+
+  /* Paper doll — the equipment preview figure, warm leather over the sheet's
+     tan-and-brown adventurer. Tints shift when a piece is actually equipped. */
+  --skin: #dda878;
+  --skin-shade: #c2895d;
+  --hair: #6b482a;
+  --cloth: #7d6141;
+  --cloth-dark: #5b4530;
+  --leather: #8a5a34;
+  --leather-dark: #5f3d22;
+  --steel: #b9c0c8;
+
+  /* Motion ----------------------------------------------------------------- */
+  --t-fast: 110ms;
+  --t-slow: 240ms;
 
   /* Safe areas — the phone port reads these, desktop resolves them to 0 ----- */
   --safe-t: env(safe-area-inset-top, 0px);
