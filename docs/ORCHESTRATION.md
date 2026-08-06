@@ -83,12 +83,18 @@ criterion is reachable from inside the declared file scope.
 or renaming an exported surface must wait until the milestones calling that
 surface have merged, or the merge conflicts are guaranteed.
 
-**The reviewer cannot run the tests.** Review runs in a read-only sandbox, so
-Vite cannot write its temp directory and the whole suite fails to start. Every
-reviewer therefore discounts unverified test claims and caps the score around
-7-8. That is the orchestrator's job to close: run `tsc`, the boundary check and
-the suite yourself, and treat a low score with "tests unverified" in the verdict
-as a claim to check rather than a defect.
+**The reviewer runs read-only, so plain `vitest` cannot start.** Vite tries to
+write `node_modules/.vite-temp` and fails, the suite never runs, and the reviewer
+discounts every test claim as unverified — which quietly capped scores around
+7-8 across the whole first wave. The fix, found by a worker rather than by us:
+
+```
+npx vitest run --configLoader runner
+```
+
+Put that exact command in the acceptance criteria of every brief so both the
+worker and the reviewer can prove the suite green. Keep verifying it yourself
+too — the orchestrator's run is the one that counts.
 
 **Keep generated and machine-written files out of git.** A tracked
 `.claude/scheduled_tasks.lock` that the scheduler rewrites constantly blocked
