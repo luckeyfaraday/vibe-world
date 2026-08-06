@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.vite/
+*.log
+
+# Reference capture is 42 MB — kept locally, not in history.
+references/*.MP4
+
+.DS_Store
+.context-workspace/
