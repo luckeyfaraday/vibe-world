@@ -8,3 +8,6 @@ references/*.MP4
 
 .DS_Store
 .context-workspace/
+
+# Loop scheduler rewrites this constantly; it blocked worktree merges.
+.claude/
