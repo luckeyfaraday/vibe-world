@@ -62,6 +62,38 @@ Opus additionally does a final visual pass on anything a player looks at, with
 screenshots compared against `references/` — a code review cannot catch "this
 does not look like the game".
 
+## Rules learned the expensive way
+
+Each of these cost a full run. They are binding on every future brief.
+
+**Every parallel worker gets its own git worktree.** The harness captures the
+diff from git. Four workers in one working tree means every reviewer sees the
+other three's half-finished code and blames its own worker for it — one review
+told its worker to "remove the extensive scope creep" while citing a file a
+different worker owned. Branch per worker, merge on pass.
+
+**A worker can never fix a finding in a file it is forbidden to touch.** The sim
+spine sat at 5/10 for four straight iterations because the criteria demanded the
+reducer be the only mutation path while the constraints forbade touching
+`src/sim/world/`, where the offending mutators live. The brief was unsatisfiable
+at any effort level. Before shipping a brief, check that every acceptance
+criterion is reachable from inside the declared file scope.
+
+**API-breaking work never runs concurrently with its consumers.** Encapsulating
+or renaming an exported surface must wait until the milestones calling that
+surface have merged, or the merge conflicts are guaranteed.
+
+**The reviewer cannot run the tests.** Review runs in a read-only sandbox, so
+Vite cannot write its temp directory and the whole suite fails to start. Every
+reviewer therefore discounts unverified test claims and caps the score around
+7-8. That is the orchestrator's job to close: run `tsc`, the boundary check and
+the suite yourself, and treat a low score with "tests unverified" in the verdict
+as a claim to check rather than a defect.
+
+**Keep generated and machine-written files out of git.** A tracked
+`.claude/scheduled_tasks.lock` that the scheduler rewrites constantly blocked
+every worktree merge with "Entry not uptodate".
+
 ## Milestones
 
 Sequenced so the interface-definer always goes first. Parallel work only on
