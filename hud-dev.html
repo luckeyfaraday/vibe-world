@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Vibe World — HUD design harness</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+        background: #0b1016;
+      }
+      #stage {
+        position: fixed;
+        inset: 0;
+        background-size: cover;
+        background-position: center;
+      }
+      #help {
+        position: fixed;
+        left: 50%;
+        top: 0.6rem;
+        transform: translateX(-50%);
+        z-index: 20;
+        font: 11px/1 ui-monospace, monospace;
+        color: rgba(236, 228, 214, 0.5);
+        background: rgba(10, 12, 16, 0.6);
+        padding: 0.35rem 0.6rem;
+        border-radius: 4px;
+        pointer-events: none;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="stage"></div>
+    <div id="help">1-9 select · B break meter · T toast · ←/→ backdrop</div>
+    <script type="module" src="/src/ui/dev.ts"></script>
+  </body>
+</html>

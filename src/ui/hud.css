@@ -1,0 +1,474 @@
+/**
+ * HUD layout — the five elements from the spec sheet plus loot toasts.
+ *
+ * Informative, not minimal-diegetic (docs/ART-DIRECTION.md). Every panel sits
+ * on a translucent charcoal backing with a faint warm edge so it stays legible
+ * against a noon sky and a black cave without changing opacity per scene.
+ *
+ * The HUD never intercepts pointer events — the world is always clickable
+ * underneath. Individual interactive panels opt back in.
+ */
+
+.hud {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  grid-template-rows: auto 1fr auto;
+  grid-template-areas:
+    "quest  vitals  minimap"
+    ".      .       ."
+    "toasts hotbar  quick";
+  gap: var(--hud-gap);
+  padding: calc(var(--hud-gap) + var(--safe-t)) calc(var(--hud-gap) + var(--safe-r))
+    calc(var(--hud-gap) + var(--safe-b)) calc(var(--hud-gap) + var(--safe-l));
+  font-family: var(--font);
+  font-size: var(--fs-md);
+  color: var(--ink);
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.panel {
+  background: var(--surface);
+  border: 1px solid var(--edge);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  backdrop-filter: blur(calc(var(--hud-unit) * 0.5));
+}
+
+/* 1 · Vitals — HP, stamina, food, level, XP ---------------------------------- */
+
+.vitals {
+  grid-area: vitals;
+  justify-self: center;
+  /* Row height is the tallest of quest/vitals/minimap; without this the panel
+     stretches to match and gains dead space under the XP bar. */
+  align-self: start;
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--hud-gap) * 0.4);
+  padding: var(--hud-pad) calc(var(--hud-pad) * 1.4);
+  min-width: calc(var(--hud-unit) * 22);
+}
+
+.vitals__level {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--hud-gap);
+  font-size: var(--fs-sm);
+}
+
+.vitals__level b {
+  color: var(--accent);
+  font-size: var(--fs-md);
+  letter-spacing: 0.02em;
+}
+
+.vitals__xp {
+  color: var(--ink-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.bar {
+  position: relative;
+  height: calc(var(--hud-unit) * 0.92);
+  border-radius: var(--radius-pill);
+  background: rgba(0, 0, 0, 0.45);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.6);
+  overflow: hidden;
+}
+
+.bar--thin {
+  height: calc(var(--hud-unit) * 0.45);
+}
+
+.bar__fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: inherit;
+  /* Lighter along the top edge reads as a rounded volume rather than a flat
+     rectangle — the same trick the reference HUD uses on its health pill. */
+  background: linear-gradient(180deg, var(--fill-bright) 0%, var(--fill) 55%, var(--fill) 100%);
+  transition: width 140ms ease-out;
+}
+
+.bar__label {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
+  font-variant-numeric: tabular-nums;
+}
+
+.bar--hp {
+  --fill: var(--hp);
+  --fill-bright: var(--hp-bright);
+}
+.bar--stamina {
+  --fill: var(--stamina);
+  --fill-bright: var(--stamina-bright);
+}
+.bar--food {
+  --fill: var(--food);
+  --fill-bright: var(--food-bright);
+}
+.bar--xp {
+  --fill: var(--xp);
+  --fill-bright: var(--xp-bright);
+}
+
+.vitals__row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: calc(var(--hud-gap) * 0.5);
+}
+
+/* 2 · Quest tracker ---------------------------------------------------------- */
+
+.quest {
+  grid-area: quest;
+  align-self: start;
+  padding: var(--hud-pad) calc(var(--hud-pad) * 1.2);
+  max-width: calc(var(--hud-unit) * 20);
+}
+
+.quest__eyebrow {
+  font-size: var(--fs-sm);
+  color: var(--ink-faint);
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+
+.quest__title {
+  color: var(--accent);
+  font-size: var(--fs-md);
+  font-weight: 700;
+  margin-top: calc(var(--hud-unit) * 0.15);
+}
+
+.quest__objectives {
+  margin: calc(var(--hud-unit) * 0.35) 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--hud-unit) * 0.12);
+  font-size: var(--fs-sm);
+  color: var(--ink-dim);
+}
+
+.quest__objectives li::before {
+  content: "•";
+  color: var(--ink-faint);
+  margin-right: 0.5em;
+}
+
+.quest__objectives li[data-done="true"] {
+  color: var(--stamina-bright);
+  text-decoration: line-through;
+  text-decoration-color: var(--ink-faint);
+}
+
+.quest__objectives li[data-done="true"]::before {
+  content: "✓";
+  color: var(--stamina-bright);
+}
+
+/* 3 · Minimap ---------------------------------------------------------------- */
+
+.minimap {
+  grid-area: minimap;
+  justify-self: end;
+  align-self: start;
+  width: calc(var(--hud-unit) * 8.5);
+  height: calc(var(--hud-unit) * 8.5);
+  border-radius: 50%;
+  position: relative;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+
+.minimap__canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+}
+
+.minimap__rose {
+  position: absolute;
+  inset: 0;
+  font-size: var(--fs-sm);
+  color: var(--ink-dim);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+}
+
+.minimap__rose span {
+  position: absolute;
+  transform: translate(-50%, -50%);
+}
+.minimap__rose .n {
+  top: 9%;
+  left: 50%;
+  color: var(--accent);
+  font-weight: 700;
+}
+.minimap__rose .e {
+  top: 50%;
+  left: 91%;
+}
+.minimap__rose .s {
+  top: 91%;
+  left: 50%;
+}
+.minimap__rose .w {
+  top: 50%;
+  left: 9%;
+}
+
+.minimap__player {
+  width: calc(var(--hud-unit) * 0.5);
+  height: calc(var(--hud-unit) * 0.5);
+  border-radius: 50%;
+  background: var(--accent-bright);
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.55);
+}
+
+/* 4 · Hotbar ----------------------------------------------------------------- */
+
+.hotbar {
+  grid-area: hotbar;
+  justify-self: center;
+  align-self: end;
+  display: flex;
+  gap: calc(var(--hud-gap) * 0.4);
+  padding: calc(var(--hud-pad) * 0.6);
+}
+
+.slot {
+  position: relative;
+  width: var(--slot);
+  height: var(--slot);
+  border-radius: calc(var(--radius) * 0.8);
+  background: var(--surface-raised);
+  border: 1px solid var(--edge);
+  display: grid;
+  place-items: center;
+  transition:
+    transform 110ms ease-out,
+    border-color 110ms ease-out;
+}
+
+/* The selected slot lifts and takes the lantern-gold edge. Motion plus colour,
+   because colour alone is not enough to find your selection mid-fight. */
+.slot[data-selected="true"] {
+  border-color: var(--accent);
+  box-shadow:
+    0 0 0 1px var(--accent),
+    0 0 calc(var(--hud-unit) * 0.8) rgba(240, 180, 90, 0.35);
+  transform: translateY(calc(var(--hud-unit) * -0.28));
+}
+
+.slot__icon {
+  width: 72%;
+  height: 72%;
+  image-rendering: pixelated;
+  pointer-events: none;
+}
+
+.slot__count {
+  position: absolute;
+  right: calc(var(--hud-unit) * 0.18);
+  bottom: calc(var(--hud-unit) * 0.06);
+  font-size: var(--fs-sm);
+  font-weight: 700;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+  font-variant-numeric: tabular-nums;
+}
+
+.slot__key {
+  position: absolute;
+  left: calc(var(--hud-unit) * 0.2);
+  top: calc(var(--hud-unit) * 0.02);
+  font-size: calc(var(--fs-sm) * 0.85);
+  color: var(--ink-faint);
+}
+
+.slot__durability {
+  position: absolute;
+  left: 12%;
+  right: 12%;
+  bottom: calc(var(--hud-unit) * 0.28);
+  height: calc(var(--hud-unit) * 0.16);
+  border-radius: var(--radius-pill);
+  background: rgba(0, 0, 0, 0.6);
+  overflow: hidden;
+}
+
+.slot__durability i {
+  display: block;
+  height: 100%;
+  background: var(--stamina);
+}
+
+/* 5 · Quick info ------------------------------------------------------------- */
+
+.quick {
+  grid-area: quick;
+  justify-self: end;
+  align-self: end;
+  padding: calc(var(--hud-pad) * 0.7) var(--hud-pad);
+  font-size: var(--fs-sm);
+  color: var(--ink-dim);
+  text-align: right;
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--hud-unit) * 0.1);
+  font-variant-numeric: tabular-nums;
+}
+
+.quick b {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* Loot toasts ---------------------------------------------------------------- */
+
+.toasts {
+  grid-area: toasts;
+  align-self: end;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: calc(var(--hud-unit) * 0.25);
+  max-width: calc(var(--hud-unit) * 18);
+}
+
+.toast {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--hud-unit) * 0.5);
+  padding: calc(var(--hud-pad) * 0.55) calc(var(--hud-pad) * 0.9);
+  background: var(--surface-strong);
+  border: 1px solid var(--edge);
+  border-left: calc(var(--hud-unit) * 0.2) solid var(--accent);
+  border-radius: var(--radius);
+  font-size: var(--fs-sm);
+  animation: toast-in 180ms ease-out both;
+}
+
+.toast[data-leaving="true"] {
+  animation: toast-out 260ms ease-in both;
+}
+
+.toast__icon {
+  width: calc(var(--hud-unit) * 1.5);
+  height: calc(var(--hud-unit) * 1.5);
+  image-rendering: pixelated;
+  flex: none;
+}
+
+.toast__count {
+  margin-left: auto;
+  color: var(--accent);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateX(calc(var(--hud-unit) * -0.9));
+  }
+}
+
+@keyframes toast-out {
+  to {
+    opacity: 0;
+    transform: translateY(calc(var(--hud-unit) * -0.5));
+  }
+}
+
+/* Crosshair ------------------------------------------------------------------ */
+
+.crosshair {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  width: calc(var(--hud-unit) * 1.1);
+  height: calc(var(--hud-unit) * 1.1);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  opacity: 0.8;
+}
+
+.crosshair::before,
+.crosshair::after {
+  content: "";
+  position: absolute;
+  background: var(--ink);
+  box-shadow: 0 0 2px rgba(0, 0, 0, 0.9);
+}
+
+.crosshair::before {
+  left: 50%;
+  top: 0;
+  width: 1.5px;
+  height: 100%;
+  transform: translateX(-50%);
+}
+
+.crosshair::after {
+  top: 50%;
+  left: 0;
+  height: 1.5px;
+  width: 100%;
+  transform: translateY(-50%);
+}
+
+/* Block break progress — sits under the crosshair while mining --------------- */
+
+.break-progress {
+  position: fixed;
+  left: 50%;
+  top: calc(50% + var(--hud-unit) * 1.6);
+  transform: translateX(-50%);
+  width: calc(var(--hud-unit) * 6);
+  height: calc(var(--hud-unit) * 0.35);
+  border-radius: var(--radius-pill);
+  background: rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+  opacity: 0;
+  transition: opacity 90ms linear;
+}
+
+.break-progress[data-active="true"] {
+  opacity: 1;
+}
+
+.break-progress i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width 60ms linear;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .slot,
+  .bar__fill,
+  .toast,
+  .break-progress i {
+    transition: none;
+    animation-duration: 1ms;
+  }
+}

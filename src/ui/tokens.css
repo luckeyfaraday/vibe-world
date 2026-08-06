@@ -1,0 +1,64 @@
+/**
+ * Design tokens — the HUD's whole visual vocabulary lives here.
+ *
+ * Derived from docs/ART-DIRECTION.md and the reference stills: warm lantern
+ * gold as the accent, deep translucent charcoal as the backing so the HUD reads
+ * over a bright noon sky and a black cave equally, and cream text rather than
+ * pure white so it sits inside the world's colour temperature instead of on top
+ * of it.
+ *
+ * Everything scales from --hud-unit. Changing that one value rescales the
+ * entire HUD, which is how the phone layout will be reached later without
+ * touching component CSS.
+ */
+
+:root {
+  /* Scale ------------------------------------------------------------------ */
+  --hud-unit: clamp(0.72rem, 0.55rem + 0.55vw, 1.05rem);
+  --hud-gap: calc(var(--hud-unit) * 0.75);
+  --hud-pad: calc(var(--hud-unit) * 0.6);
+
+  /* Surfaces --------------------------------------------------------------- */
+  --surface: rgba(14, 16, 21, 0.72);
+  --surface-strong: rgba(10, 12, 16, 0.88);
+  --surface-raised: rgba(30, 34, 43, 0.82);
+  --edge: rgba(255, 236, 200, 0.14);
+  --edge-strong: rgba(255, 236, 200, 0.3);
+
+  /* Ink -------------------------------------------------------------------- */
+  --ink: #ece4d6;
+  --ink-dim: rgba(236, 228, 214, 0.62);
+  --ink-faint: rgba(236, 228, 214, 0.38);
+
+  /* Accent — lantern gold, the one warm colour the HUD is allowed ----------- */
+  --accent: #f0b45a;
+  --accent-bright: #ffd089;
+
+  /* Stat bars -------------------------------------------------------------- */
+  --hp: #d4453e;
+  --hp-bright: #ef6b62;
+  --stamina: #7fb84a;
+  --stamina-bright: #a2d66d;
+  --food: #e08b3a;
+  --food-bright: #f5ab5c;
+  --xp: #8a6fd4;
+  --xp-bright: #ab92f0;
+
+  /* Form ------------------------------------------------------------------- */
+  --radius: calc(var(--hud-unit) * 0.5);
+  --radius-pill: 999px;
+  --slot: calc(var(--hud-unit) * 3.4);
+  --shadow: 0 calc(var(--hud-unit) * 0.15) calc(var(--hud-unit) * 0.9) rgba(0, 0, 0, 0.45);
+
+  /* Type ------------------------------------------------------------------- */
+  --font: ui-rounded, "Segoe UI Rounded", "SF Pro Rounded", system-ui, sans-serif;
+  --fs-sm: calc(var(--hud-unit) * 0.82);
+  --fs-md: calc(var(--hud-unit) * 1);
+  --fs-lg: calc(var(--hud-unit) * 1.22);
+
+  /* Safe areas — the phone port reads these, desktop resolves them to 0 ----- */
+  --safe-t: env(safe-area-inset-top, 0px);
+  --safe-r: env(safe-area-inset-right, 0px);
+  --safe-b: env(safe-area-inset-bottom, 0px);
+  --safe-l: env(safe-area-inset-left, 0px);
+}
