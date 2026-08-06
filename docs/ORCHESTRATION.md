@@ -9,18 +9,31 @@ read-only and scores it 0–10. Threshold 9. The worker never grades itself.
 | Role | Model | Backend | Invocation |
 |---|---|---|---|
 | Orchestrator · game direction · art direction · UI/UX · world design · final visual review | **Opus 5** | — | this session |
-| Design worker — environments, assets, layouts, frontend styling, rapid visual iteration | **Qwen 3.8 Max** (xhigh) | `opencode` | `alibaba-token-plan/qwen3.8-max` + `--variant xhigh` |
+| Design worker — environments, assets, layouts, frontend styling, rapid visual iteration | **Qwen 3.8 Max Preview** (xhigh) | `opencode` | `alibaba-token-plan/qwen3.8-max-preview` |
 | Complex backend — procgen, persistence, networking foundations, simulation, perf-critical | **GPT-5.6 Sol** (xhigh) | `codex` | `gpt-5.6-sol` |
 | General backend — gameplay systems, tools, tests, infrastructure | **GPT-5.6 Luna** (max) | `codex` | `gpt-5.6-luna` |
 | Fast implementation — prototypes, bug fixes, isolated features, parallel work | **Grok 4.5** | `grok` | `grok-4.5` |
 
 All five installed and authenticated on this machine.
 
-**Reasoning effort is not optional configuration.** Qwen 3.8 Max exposes efforts
-`low | medium | xhigh` — there is no `high`, so `xhigh` is the top tier. It must
-be selected explicitly with opencode's `--variant xhigh`; omitting it silently
-runs the model at its default effort. Sol and Luna likewise run at their top
-effort via codex's `model_reasoning_effort`.
+### Launching an opencode worker
+
+**There are two opencode installs on this machine and PATH resolves the wrong
+one.** `~/.npm-global/bin/opencode` is a June build whose schema no longer
+matches the session DB that the current build migrated; every headless run under
+it dies with `SQLiteError: no such column: replacement_seq` before reaching the
+model, which reads as a provider outage but is not one. Always prefix:
+
+```
+PATH=/home/alan/.nvm/versions/node/v22.22.0/bin:$PATH   # 0.0.0-dev-202608060824
+```
+
+xhigh reasoning is the machine's opencode default, so no `--variant` is needed.
+
+**Codex effort:** Sol and Luna inherit `model_reasoning_effort` from
+`~/.codex/config.toml` (currently `high`). Codex accepts up to `xhigh` and `max`,
+but master-workflow's codex adapter does not pass effort through — so "Sol xhigh"
+and "Luna max" require the adapter seam change, not configuration.
 
 ## Design ownership
 
