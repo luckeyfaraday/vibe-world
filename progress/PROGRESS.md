@@ -8,6 +8,53 @@ what was claimed.
 
 ---
 
+## 2026-08-08 00:15 · the world renders again, and it is walkable
+
+![lit](2026-08-08T0015-lit-eroded.png)
+
+**Verified by screenshot at radius 6, all 841 desired chunks resident, queues
+drained.** `npm run check` green at **202 tests**. Capture is now a few seconds
+via `scripts/shot.mjs` rather than a gated benchmark run.
+
+First visual check since the rescale, and it found four real defects — none of
+which any test was going to catch:
+
+| Symptom | Cause |
+|---|---|
+| ~29,000 chunks wanted at radius 12 | streamer resided whole columns; `COLUMN_HEIGHT` had gone 8 → 64 |
+| Camera underground at spawn | every constant in `main.ts` was metre-era; terrain is now at y≈512 |
+| Concentric terraces on every hill | `SURFACE_EROSION` was declared and documented but never applied |
+| Black boxes punched into the ground | skylight marked only the top face, so erosion step sides stayed ambient-only |
+
+And one found by tracing rather than looking: the streamer had **746 loads in
+flight with 3,087 queued and nothing loaded**. `loadsPerFrame` caps the issue
+rate; nothing capped concurrency. The backlog migrated into the loader where it
+could not be cancelled, so a moving camera starved.
+
+The before/after on terracing is
+`2026-08-08T0000-terraced-before.png` → `2026-08-08T0000-eroded-surface.png`.
+
+**Now walkable.** `src/sim/physics/` adds gravity, voxel AABB collision,
+step-up and jump — headless and tested against a predicate world. `main.ts`
+drives a body; F still toggles the free camera.
+
+### Still open, in priority order
+
+1. **Ground cover renders as dark cubes.** It borrows the retired leaf texture.
+   The fix is the flat-per-voxel-colour migration `ART-DIRECTION.md §0` calls
+   for, not another texture alias.
+2. **Performance is unmeasured.** Every capture here ran on SwiftShader, so no
+   frame time in this entry means anything against the 60 fps criterion. Needs
+   a real GPU.
+3. **View distance is 48 m at radius 12** — a chunk is 4 m now, not 32 m. The
+   references show long vistas; reaching them needs LOD, not a bigger radius.
+4. **The loop is not built.** Physics is in; breaking, placing, inventory,
+   crafting, day/night, hostiles and persistence are all still unwired. The
+   sim's `applyMove` is still a stub with no collision, and `applyTick` does
+   stamina and food only.
+
+---
+
 ## 2026-08-07 19:50 · everything merged onto master, suite green
 
 **Consolidation run.** Twelve worktrees held work in various states, four with
