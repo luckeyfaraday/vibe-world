@@ -55,12 +55,18 @@ purpose-built data layout; a generic ECS costs more than it returns here.
 
 | Quantity | Value | Reasoning |
 |---|---|---|
-| Sub-chunk | 32 × 32 × 32 | 8× fewer draw calls than 16³; remesh still ~1–3 ms in a worker |
-| World height | 256 (8 sub-chunks/column) | Room for deep caves under and mountains over sea level |
-| Sea level | y = 64 | |
-| World extent (Alpha) | 1024 × 1024 blocks | Finite. Ships as a bounded test world |
-| World extent (target) | 8192 × 8192 blocks | "Huge but finite" — ~67 M columns, weeks of walking |
+| **Voxel size** | **0.25 m — four per metre** | Matches the references. See `ART-DIRECTION.md §0`; this is the defining property of the look |
+| Sub-chunk | 32 × 32 × 32 voxels | 8 m of world per chunk edge; remesh stays ~1–3 ms in a worker |
+| World height | 1024 voxels = 256 m | 32 sub-chunks per column |
+| Sea level | y = 256 voxels (64 m) | |
+| World extent (Alpha) | 4096 voxels = 1024 m | Finite. Ships as a bounded test world |
+| World extent (target) | 32768 voxels = 8192 m | "Huge but finite" |
 | Boundary | Ocean shelf → sheer unclimbable cliff | Natural, not an invisible wall |
+
+**All lengths in code are voxels, not metres.** `VOXEL_SIZE` converts once, at
+the render transform. Sixty-four times more voxels per cubic metre than a
+1 m-block engine is the whole point — it is what makes an eroded dirt bank and a
+3D grass blade possible — so meshing, LOD and culling budgets are sized for it.
 
 Columns addressed `(cx, cz)`; sub-chunks `(cx, cy, cz)` with `cy ∈ [0,8)`.
 
@@ -92,8 +98,15 @@ Four render groups per sub-chunk: `opaque`, `cutout` (foliage, grass), `transpar
 
 ```
 attr0: x:6 | y:6 | z:6 | normal:3 | ao:2 | corner:2   (+7 spare)
-attr1: textureLayer:12 | skylight:4 | r:4 | g:4 | b:4
+attr1: colour:24 (r:8 g:8 b:8) | skylight:4 | blocklight:4
 ```
+
+**There is no texture layer.** Each vertex carries the voxel's flat RGB colour
+directly — per-voxel colour jitter is baked in at generation time, which is
+where the entire surface richness comes from (`ART-DIRECTION.md §0`). This also
+means greedy meshing merges only across voxels of *identical* colour, so the
+mesher must quantise jitter into a small palette per material or quads collapse
+to single voxels and the vertex count explodes.
 
 Positions are chunk-local in [0,32], so 6 bits each. This keeps geometry buffers
 roughly 4× smaller than a naive layout, which directly buys view distance.
@@ -102,13 +115,13 @@ roughly 4× smaller than a naive layout, which directly buys view distance.
 what separates "readable voxel architecture" from "flat gray default voxel" that
 `LOOK-AND-FEEL.md §2` calls out as the anti-pattern.
 
-### Texturing **[LOCKED]**
+### Texturing: there is none **[LOCKED]**
 
-`THREE.DataArrayTexture` (a WebGL2 `sampler2DArray`), one layer per block face
-type — **not** a packed atlas. Array textures mipmap and anisotropically filter
-without bleeding between neighbours, which an atlas cannot do without padding
-hacks. The spec sheet's "detailed textures with depth" needs real mips at
-distance.
+No atlas, no array texture, no UVs. Voxels are flat-shaded from a per-vertex RGB
+colour. The earlier `DataArrayTexture` design and the generated PNG texture set
+were built against a misreading of the references and are **superseded** — see
+`ART-DIRECTION.md §0`. Keep the generated textures in the repo as a colour
+reference for palette work; do not sample them at runtime.
 
 ---
 
