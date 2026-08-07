@@ -1,4 +1,5 @@
 export * from "./caves";
+export * from "./blocks";
 export * from "./client";
 export * from "./constants";
 export * from "./generate";
