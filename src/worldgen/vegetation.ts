@@ -18,21 +18,37 @@ import type { BiomeId, RegionGraph } from "./types";
  * across, a grass blade 1–2 voxels wide and 4–12 tall.
  */
 
-/** One candidate tree per 9 m cell; density then thins them per biome. */
-const TREE_CELL = voxels(9);
-/** Trunk half-width in voxels — 6 to 8, so a trunk reads 12–16 voxels across. */
-const TRUNK_RADIUS_MIN = 6;
-const TRUNK_RADIUS_SPAN = 2;
-const TRUNK_HEIGHT_MIN = voxels(6);
-const TRUNK_HEIGHT_SPAN = voxels(5);
-const CANOPY_RADIUS_MIN = voxels(2.8);
-const CANOPY_RADIUS_SPAN = voxels(1.6);
+/** One candidate tree per 6 m cell; density then thins them per biome. */
+const TREE_CELL = voxels(6);
+/**
+ * Trunk half-width in voxels: 2-3, so a trunk reads 4-6 voxels across, i.e.
+ * 50-75 cm.
+ *
+ * Was 6-8, which at eight voxels to the metre is a trunk one and a half to two
+ * metres thick — a redwood holding up an oak's crown, and it rendered as a
+ * pillar. The art-direction note that asked for "12-16 voxels across" was
+ * written against a different voxel size and never rechecked.
+ */
+const TRUNK_RADIUS_MIN = 2;
+const TRUNK_RADIUS_SPAN = 1;
+const TRUNK_HEIGHT_MIN = voxels(4.5);
+const TRUNK_HEIGHT_SPAN = voxels(4);
+const CANOPY_RADIUS_MIN = voxels(2.6);
+const CANOPY_RADIUS_SPAN = voxels(1.8);
 /** Widest canopy any tree can reach, used to size the neighbourhood search. */
 export const MAX_CANOPY_REACH = CANOPY_RADIUS_MIN + CANOPY_RADIUS_SPAN + TRUNK_RADIUS_MIN + TRUNK_RADIUS_SPAN;
 
-/** Grass blades are 4–12 voxels tall; the tallest sets the streamer's headroom. */
-const BLADE_HEIGHT_MIN = 4;
-const BLADE_HEIGHT_SPAN = 9;
+/**
+ * Blade height in voxels, so 2-8 is 25-100 cm at eight voxels to the metre.
+ *
+ * Measured against the player, not taken from the art-direction note that said
+ * 4-12: at eight per metre that is half a metre to a metre and a half, i.e.
+ * grass up to a standing adult's eyes, and the camera saw nothing but green
+ * walls. In the reference the meadow comes to roughly knee height, with the
+ * ground and its shadows visible between the blades.
+ */
+const BLADE_HEIGHT_MIN = 2;
+const BLADE_HEIGHT_SPAN = 6;
 export const MAX_GROUND_COVER_HEIGHT = BLADE_HEIGHT_MIN + BLADE_HEIGHT_SPAN;
 
 /** Vertical headroom above the smooth surface that vegetation can occupy. */
@@ -49,11 +65,19 @@ const TREE_DENSITY: Partial<Record<BiomeId, number>> = {
   tundra: 0.12,
 };
 
-/** Fraction of surface columns that carry a grass blade, per biome. */
+/**
+ * Fraction of surface columns that carry a grass blade, per biome.
+ *
+ * Kept well under half deliberately. At 0.72 the blades formed a continuous
+ * carpet: every column occupied, neighbours merged by the greedy mesher into
+ * flat slabs, and the meadow read as a lumpy green floor rather than as grass.
+ * The references show *distinct* blades with ground and shadow visible between
+ * them, which needs real gaps.
+ */
 const GROUND_COVER_DENSITY: Partial<Record<BiomeId, number>> = {
-  forest: 0.72,
-  "ancient-woods": 0.72,
-  plains: 0.66,
+  forest: 0.42,
+  "ancient-woods": 0.44,
+  plains: 0.38,
   swamp: 0.6,
   marsh: 0.6,
   highlands: 0.45,
@@ -152,12 +176,26 @@ function canopyOccupied(tree: TreeInstance, x: number, y: number, z: number): bo
   const dy = (y - tree.canopyCenterY) / tree.canopyRadiusY;
   const dz = (z - tree.z) / tree.canopyRadiusXZ;
   const envelope = dx * dx + dy * dy + dz * dz;
-  if (envelope > 1.18) return false;
-  if (envelope < 0.45) return true;
-  // Ragged rim: lumps of ~0.5 m break the silhouette the way the canopy
-  // reference (ss_0a2cb8d8) does, without dissolving into single-voxel noise.
-  const lump = hashFloat(tree.salt, x >> 2, y >> 2, z >> 2);
-  return lump > (envelope - 0.45) / 0.73;
+
+  // A crown is not an ellipsoid. Distorting the envelope by a coarse lump makes
+  // the silhouette irregular at branch scale — roughly a metre — which is what
+  // separates a tree from a lollipop. Only the rim was ragged before, so every
+  // crown read as a smooth ball with a fuzzy edge.
+  const coarse = hashFloat(tree.salt, x >> 4, y >> 4, z >> 4);
+  const branch = hashFloat(tree.salt ^ 0x51a3_7c0d, x >> 3, y >> 3, z >> 3);
+  const distorted = envelope * (0.72 + coarse * 0.34 + branch * 0.28);
+  if (distorted > 1) return false;
+
+  // Holes right through the crown. The references show sky and backlight
+  // between the leaf clumps; a solid mass reads as moulded plastic and also
+  // costs nothing to render, since greedy meshing drops every interior face.
+  const gap = hashFloat(tree.salt ^ 0x2be7_11ca, x >> 2, y >> 2, z >> 2);
+  if (gap < 0.14) return false;
+
+  // Fine speckle only near the rim, so the outer surface stays broken up.
+  if (distorted < 0.55) return true;
+  const speckle = hashFloat(tree.salt ^ 0x9e37_79b9, x >> 1, y >> 1, z >> 1);
+  return speckle > (distorted - 0.55) / 0.62;
 }
 
 export interface VegetationRequest {
@@ -231,9 +269,12 @@ export function groundCoverHeight(seed: number, x: number, z: number, biome: Bio
   // the patches the field reads as uniform static rather than as meadow.
   const patch = hashFloat(seed ^ 0x0d3a_55c1, x >> 5, 0, z >> 5) * 0.5 + 0.75;
   if (hashFloat(seed ^ 0x5bd1_e995, x, 0, z) >= density * patch) return 0;
+  // Per-column jitter dominates the patch clump: neighbouring blades of equal
+  // height merge into one quad and the field flattens into slabs. Varying
+  // height per column is what keeps them reading as separate blades.
   const clump = hashFloat(seed ^ 0x27d4_eb2f, x >> 3, 0, z >> 3);
   const jitter = hashFloat(seed ^ 0x1656_67b1, x, 1, z);
-  return BLADE_HEIGHT_MIN + Math.floor((clump * 0.65 + jitter * 0.35) * BLADE_HEIGHT_SPAN);
+  return BLADE_HEIGHT_MIN + Math.floor((clump * 0.3 + jitter * 0.7) * BLADE_HEIGHT_SPAN);
 }
 
 const FLOWER_BLOCKS = [

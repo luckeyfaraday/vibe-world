@@ -7,6 +7,8 @@ import { alphaRegionGraph } from "./regions";
 import { hash32 } from "./random";
 import { placedStructures, stampStructures } from "./structures";
 import { sampleTerrain, surfaceErosionAt } from "./terrain";
+import type { BiomeId } from "./types";
+import { flowerAt, groundCoverHeight, MAX_GROUND_COVER_HEIGHT, stampTrees, treesNear } from "./vegetation";
 
 const AIR = 0;
 const STONE = 1;
@@ -146,13 +148,135 @@ export function generate(seed: number, cx: number, cy: number, cz: number): Pale
       }
     }
   }
+  // Vegetation lands after the cave carve so nothing can hollow it out, and
+  // before the light pass so blades and canopies get direct sky.
+  //
+  // The references are dominated by this: the meadow shot is mostly grass
+  // blades by screen area, and a bare surface reads as a golf course however
+  // well it is coloured. `vegetation.ts` had all of this written and nothing
+  // called it.
+  const biomeAt = (worldX: number, worldZ: number): BiomeId =>
+    sampleTerrain(normalizedSeed, worldX, worldZ, graph).biome;
+
+  /** Memoised per column: the cave query is the same for every y in a column. */
+  const entranceColumns = new Int8Array(CHUNK_SIZE * CHUNK_SIZE).fill(-1);
+  const entranceColumn = (x: number, z: number): boolean => {
+    const columnIndex = x + z * CHUNK_SIZE;
+    const cached = entranceColumns[columnIndex];
+    if (cached !== -1) return cached === 1;
+    const surface = litSurfaces[columnIndex] ?? 0;
+    const isEntrance = caveSampler.passAt(worldMinX + x, surface, worldMinZ + z, surface) === "entrance";
+    entranceColumns[columnIndex] = isEntrance ? 1 : 0;
+    return isEntrance;
+  };
+
+  for (let z = 0; z < CHUNK_SIZE; z += 1) {
+    for (let x = 0; x < CHUNK_SIZE; x += 1) {
+      const columnIndex = x + z * CHUNK_SIZE;
+      if (cliffColumns[columnIndex] === 1) continue;
+      const surface = litSurfaces[columnIndex] ?? 0;
+      if (surface <= SEA_LEVEL) continue;
+      const worldX = worldMinX + x;
+      const worldZ = worldMinZ + z;
+      // Blades root in the surface block, so a column the caves opened up has
+      // nothing to grow from.
+      const rootY = surface - worldMinY;
+      if (rootY >= 0 && rootY < CHUNK_SIZE && chunk.get(x, rootY, z) === AIR) continue;
+      // An entrance shaft is a world invariant — it has to stay walk-in-able.
+      // Grass planted across its mouth seals the only way into the cave
+      // network, which no amount of looking at the surface would reveal.
+      if (entranceColumn(x, z)) continue;
+      const biome = biomeAt(worldX, worldZ);
+      const bladeHeight = groundCoverHeight(normalizedSeed, worldX, worldZ, biome);
+      for (let blade = 1; blade <= bladeHeight; blade += 1) {
+        const y = surface + blade - worldMinY;
+        if (y < 0 || y >= CHUNK_SIZE) continue;
+        if (chunk.get(x, y, z) !== AIR) break;
+        chunk.set(x, y, z, WORLDGEN_BLOCK_ID.grassBlade);
+      }
+      const flower = flowerAt(normalizedSeed, worldX, worldZ, biome);
+      if (flower !== null) {
+        const y = surface + Math.max(1, bladeHeight) - worldMinY;
+        if (y >= 0 && y < CHUNK_SIZE && chunk.get(x, y, z) !== AIR) chunk.set(x, y, z, flower);
+      }
+    }
+  }
+
+  const trees = treesNear(
+    normalizedSeed,
+    graph,
+    worldMinX,
+    worldMinX + CHUNK_SIZE - 1,
+    worldMinZ,
+    worldMinZ + CHUNK_SIZE - 1,
+    biomeAt,
+  );
+
+  /**
+   * Skylight reaching each column, 0-15, with canopy cover taken out.
+   *
+   * Without this everything is lit as though it stood in the open, and the
+   * forest floor is exactly as bright as the meadow — which is the single
+   * loudest difference from the references, where the ground under a crown is
+   * deep shade and that shade is most of what makes the scene read as real.
+   *
+   * Computed from the tree list rather than by tracing the voxel grid, because
+   * a canopy usually sits in a different sub-chunk from the ground it shades
+   * and generation only ever sees one chunk at a time.
+   */
+  const columnSkylight = new Uint8Array(CHUNK_SIZE * CHUNK_SIZE).fill(15);
+  for (let z = 0; z < CHUNK_SIZE; z += 1) {
+    for (let x = 0; x < CHUNK_SIZE; x += 1) {
+      const worldX = worldMinX + x;
+      const worldZ = worldMinZ + z;
+      let cover = 0;
+      for (const tree of trees) {
+        const dx = worldX - tree.x;
+        const dz = worldZ - tree.z;
+        const reach = tree.canopyRadiusXZ;
+        const distance = Math.hypot(dx, dz);
+        if (distance > reach) continue;
+        // Denser toward the trunk, feathered at the rim, so the shade has a
+        // soft edge instead of a hard disc.
+        cover += 1 - (distance / reach) ** 2;
+      }
+      if (cover <= 0) continue;
+      // Overlapping crowns stack, but never to pitch black: a forest floor in
+      // the references still reads green, just several stops down.
+      const light = Math.round(15 * Math.max(0.22, Math.exp(-cover * 0.9)));
+      columnSkylight[x + z * CHUNK_SIZE] = Math.max(3, Math.min(15, light));
+    }
+  }
+
+  stampTrees({
+    seed: normalizedSeed,
+    graph,
+    minX: worldMinX,
+    minY: worldMinY,
+    minZ: worldMinZ,
+    step: 1,
+    surfaces,
+    biomes: [],
+    trees,
+    place(ix, iy, iz, block): void {
+      if (ix < 0 || ix >= CHUNK_SIZE || iy < 0 || iy >= CHUNK_SIZE || iz < 0 || iz >= CHUNK_SIZE) return;
+      // Trees are placed on their own lattice and know nothing about caves, so
+      // a trunk can land squarely on an entrance shaft and plug it. The
+      // entrance is a world invariant: it is the only way into the network.
+      if (entranceColumn(ix, iz)) return;
+      chunk.set(ix, iy, iz, block);
+    },
+  }, CHUNK_SIZE);
+
   // Structures are stamped after the terrain pass, so finish direct skylight
   // here. This keeps canopy and ruin tops under the same warm sun as terrain;
   // concave areas still receive the renderer's vertex AO contact shading.
   for (let y = 0; y < CHUNK_SIZE; y += 1) {
     for (let z = 0; z < CHUNK_SIZE; z += 1) {
       for (let x = 0; x < CHUNK_SIZE; x += 1) {
-        const surface = litSurfaces[x + z * CHUNK_SIZE] ?? 0;
+        const columnIndex = x + z * CHUNK_SIZE;
+        const surface = litSurfaces[columnIndex] ?? 0;
+        const sky = (columnSkylight[columnIndex] ?? 15) << 12;
         // Down to the depth erosion can expose, not just the top face. Adjacent
         // columns differ by up to 2 * SURFACE_EROSION, so a step's vertical face
         // is made of voxels that far below its own column's surface; lighting
@@ -160,7 +284,9 @@ export function generate(seed: number, cx: number, cy: number, cz: number): Pale
         // black box punched into the ground. Voxels this marks that turn out to
         // be buried are invisible anyway.
         if (worldMinY + y >= surface - (2 * SURFACE_EROSION + 1) && chunk.get(x, y, z) !== AIR) {
-          chunk.setLight(x, y, z, 0xf000);
+          // The canopy itself keeps full sun; only what it covers is shaded.
+          const lit = worldMinY + y > surface + MAX_GROUND_COVER_HEIGHT ? 0xf000 : sky;
+          chunk.setLight(x, y, z, lit);
         }
       }
     }
