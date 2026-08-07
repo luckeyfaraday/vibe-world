@@ -8,6 +8,57 @@ what was claimed.
 
 ---
 
+## 2026-08-07 19:50 · everything merged onto master, suite green
+
+**Consolidation run.** Twelve worktrees held work in various states, four with
+uncommitted changes that existed nowhere in git. All of it is now on `master`
+and nothing is stranded.
+
+**Verified:** `npm run check` passes end to end — sim boundary intact, `tsc`
+clean, **189 tests passing across 19 files**, up from 94/109 with 15 failing.
+Full suite runs in 46s, down from 250s.
+
+What was recovered from worktrees and committed:
+
+| Worktree | Was | Now |
+|---|---|---|
+| `m9-persist` | 11 files uncommitted | `1594ba4`, merged |
+| `m8b-items` | 45 files uncommitted (44 icons + generator) | `02c855b`, merged |
+| `m7-ui` | 19 files uncommitted (screen stack) | `c7a372f`, merged |
+| `m10-microvoxel` | 6 files uncommitted (worldgen rescale) | `02b0d10`, merged |
+| `m6-craft` | committed, unmerged | merged |
+
+`m7-ui` was the only conflicted merge: six add/add collisions in `src/ui`
+where master carried the `b5607cd` versions and the branch carried a later
+iteration splitting `CraftPanel`/`Backpack` into their own files. Took the
+branch side throughout — master's inlined copies would have been duplicates.
+
+**Two real generator defects fixed**, both exposed rather than caused by the
+rescale:
+
+- The ocean-shelf noise never faded out at the shore, so the shelf and coast
+  branches did not meet. The gap was the full noise amplitude — 1.5 units at
+  one-metre blocks, which hid under `MAX_NATURAL_TERRAIN_STEP`, and 12 voxels
+  after the rescale. Worst chunk seam is now **1 voxel**, was 11.
+- Vegetation blocks added by the rework had no texture-manifest entry and threw
+  during material construction. Aliased onto the leaf entry, as
+  `forest_ground_cover` already was.
+
+Everything else red was metre-era literals the rescale silently invalidated —
+`COLUMN_HEIGHT` moving 8 → 64, determinism sampling a y-range that is now
+bedrock (so every seed hashed alike and the purity test proved nothing), and
+cave probes using ±12-voxel windows where ±12 **metres** was meant. Those are
+now derived from constants rather than written as numbers.
+
+**Not yet verified: anything visual.** The suite is green and the sim is sound,
+but no screenshot has been taken since the rescale. The visual gate in
+`ART-DIRECTION.md` is untested against the current build, and the streamer now
+resides a 64-sub-chunk column per position where it resided 8 — that is a 64×
+change in resident chunks at a given radius and has not been measured against
+the 60 fps criterion.
+
+---
+
 ## 2026-08-07 04:10 · master is intentionally red
 
 `658bdb7` merged the M4 integration (worldgen now wired into `main.ts` — Qwen
