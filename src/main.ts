@@ -9,6 +9,7 @@ import {
 import { ChunkStreamer } from "@render/streaming/ChunkStreamer";
 import { WORLDGEN_BLOCKS, WorldgenChunkLoader, alphaRegionGraph, terrainHeight } from "@worldgen/index";
 import { MeshWorkerPool } from "./workers/MeshWorkerPool";
+import { createBody, eyePosition, PLAYER_EYE_HEIGHT, stepBody, type MoveInput } from "@sim/physics/body";
 
 const WORLD_SEED = 0x51be_2026;
 
@@ -23,8 +24,23 @@ function m(metres: number): number {
   return metres * VOXELS_PER_METRE;
 }
 
-/** Horizontal streaming reach. One chunk is 32 voxels, so four metres. */
-const STREAM_RADIUS = 12;
+const query = new URLSearchParams(location.search);
+
+function queryNumber(name: string, fallback: number): number {
+  const raw = query.get(name);
+  if (raw === null) return fallback;
+  const value = Number(raw);
+  return Number.isFinite(value) && value > 0 ? value : fallback;
+}
+
+/**
+ * Horizontal streaming reach. One chunk is 32 voxels, so four metres.
+ *
+ * Overridable from the URL because the right value is a memory and frame-time
+ * question that has to be measured against a real GPU, not reasoned about: at
+ * eight voxels per metre a chunk holds far more geometry than it did at one.
+ */
+const STREAM_RADIUS = queryNumber("radius", 12);
 /**
  * Vertical reach is deliberately shorter than the horizontal. The resident set
  * is a sphere by default, and a full sphere at radius 12 is ~7,200 sub-chunks;
@@ -32,7 +48,7 @@ const STREAM_RADIUS = 12;
  * the rescale. Sixteen metres up and down covers surface relief, and the window
  * follows the player down into caves.
  */
-const STREAM_VERTICAL_RADIUS = 4;
+const STREAM_VERTICAL_RADIUS = queryNumber("verticalRadius", 4);
 
 /**
  * Fog has to close before the streaming radius does, or the world visibly ends
@@ -166,7 +182,26 @@ const plainsSite = graph.regions.find((region) => region.biome === "plains")?.si
 // in the stratosphere.
 const spawnX = Math.round(WORLD_EXTENT * 0.5);
 const spawnZ = Math.round(WORLD_EXTENT * 0.5);
-camera.position.set(spawnX, terrainHeight(WORLD_SEED, spawnX, spawnZ, graph) + m(1.7), spawnZ);
+// A little clearance above the smooth height field: the surface carries up to
+// SURFACE_EROSION voxels of bumpiness that terrainHeight deliberately excludes,
+// so spawning exactly on it can start the player inside a mound.
+const player = createBody({
+  x: spawnX + 0.5,
+  y: terrainHeight(WORLD_SEED, spawnX, spawnZ, graph) + m(0.5),
+  z: spawnZ + 0.5,
+});
+const eyeSpawn = eyePosition(player);
+camera.position.set(eyeSpawn.x, eyeSpawn.y, eyeSpawn.z);
+
+/** Fixed physics step, and the most simulated time one frame may catch up. */
+const PHYSICS_STEP = 1 / 120;
+const MAX_PHYSICS_BACKLOG = 0.25;
+let physicsBacklog = 0;
+// Fly mode stays available for inspecting the world and for the capture poses.
+let flying = false;
+window.addEventListener("keydown", (event) => {
+  if (event.code === "KeyF") flying = !flying;
+});
 
 function landscapePose(
   label: CameraPose["label"],
@@ -214,7 +249,6 @@ function applyBenchmarkView(index: number): void {
   orientToward(pose.target);
 }
 
-const query = new URLSearchParams(location.search);
 const traceMode = query.has("trace");
 const traceDurationMs = Math.max(1_000, Number(query.get("duration") ?? 30_000));
 const frameTimes: number[] = [];
@@ -306,15 +340,43 @@ function moveCamera(delta: number): void {
     return;
   }
 
-  const speed = (keys.has("ShiftLeft") || keys.has("ShiftRight")) ? m(14) : m(5.6);
-  const forward = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw));
-  const right = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
-  if (keys.has("KeyW")) camera.position.addScaledVector(forward, speed * delta);
-  if (keys.has("KeyS")) camera.position.addScaledVector(forward, -speed * delta);
-  if (keys.has("KeyD")) camera.position.addScaledVector(right, speed * delta);
-  if (keys.has("KeyA")) camera.position.addScaledVector(right, -speed * delta);
-  if (keys.has("Space")) camera.position.y += speed * delta;
-  if (keys.has("ControlLeft") || keys.has("ControlRight")) camera.position.y -= speed * delta;
+  if (flying) {
+    const speed = (keys.has("ShiftLeft") || keys.has("ShiftRight")) ? m(14) : m(5.6);
+    const forward = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw));
+    const right = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
+    if (keys.has("KeyW")) camera.position.addScaledVector(forward, speed * delta);
+    if (keys.has("KeyS")) camera.position.addScaledVector(forward, -speed * delta);
+    if (keys.has("KeyD")) camera.position.addScaledVector(right, speed * delta);
+    if (keys.has("KeyA")) camera.position.addScaledVector(right, -speed * delta);
+    if (keys.has("Space")) camera.position.y += speed * delta;
+    if (keys.has("ControlLeft") || keys.has("ControlRight")) camera.position.y -= speed * delta;
+    // Keep the body under the camera so dropping out of fly mode does not
+    // teleport the player back to where they took off.
+    player.position.x = camera.position.x;
+    player.position.y = camera.position.y - PLAYER_EYE_HEIGHT;
+    player.position.z = camera.position.z;
+    player.velocity.x = 0;
+    player.velocity.y = 0;
+    player.velocity.z = 0;
+    return;
+  }
+
+  const input: MoveInput = {
+    forward: (keys.has("KeyW") ? 1 : 0) - (keys.has("KeyS") ? 1 : 0),
+    strafe: (keys.has("KeyD") ? 1 : 0) - (keys.has("KeyA") ? 1 : 0),
+    jump: keys.has("Space"),
+    sprint: keys.has("ShiftLeft") || keys.has("ShiftRight"),
+    yaw,
+  };
+  // Physics resolves collision against the post-move state rather than sweeping
+  // through it, so the step has to stay small however long the frame was.
+  physicsBacklog = Math.min(physicsBacklog + delta, MAX_PHYSICS_BACKLOG);
+  while (physicsBacklog >= PHYSICS_STEP) {
+    stepBody(world, player, input, PHYSICS_STEP);
+    physicsBacklog -= PHYSICS_STEP;
+  }
+  const eye = eyePosition(player);
+  camera.position.set(eye.x, eye.y, eye.z);
 }
 
 function pixels(): Uint8Array {
@@ -430,9 +492,15 @@ function frame(): void {
     lastHudUpdate = elapsedMs;
     if (bootFailure) boot.textContent = bootFailure;
     else {
+      // The streaming counters are on the HUD because they are the first thing
+      // worth knowing when the world comes up empty, and a headless screenshot
+      // can read them without a debugger attached.
+      const pipeline = `want ${streamer.desiredCount} · have ${world.loadedChunkCount}`
+        + ` · loading ${streamer.loadingCount} · q ${streamer.queuedLoads}/${streamer.queuedMeshes}/${streamer.queuedUploads}`
+        + ` · vis ${lastStats.visibleChunks}`;
       boot.textContent = traceMode
-        ? `GPU flight · ${Math.min(100, elapsedMs / traceDurationMs * 100).toFixed(0)}% · chunks ${world.loadedChunkCount}`
-        : `Vibe World · click to fly · WASD / Space / Ctrl · chunks ${world.loadedChunkCount} · visible ${lastStats.visibleChunks}`;
+        ? `GPU flight · ${Math.min(100, elapsedMs / traceDurationMs * 100).toFixed(0)}% · ${pipeline}`
+        : `Vibe World · ${flying ? "flying" : "walking"} (F) · ${pipeline}`;
     }
   }
 }

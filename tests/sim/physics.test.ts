@@ -121,14 +121,26 @@ describe("player physics", () => {
     expect(body.position.z).toBeLessThan(40);
   });
 
-  it("treats unloaded chunks as solid rather than dropping through them", () => {
+  it("holds position entirely while the terrain under it is still streaming", () => {
     const world = terrain(() => false, false);
     const body = createBody({ x: 8.5, y: 100, z: 8.5 });
-    const startY = body.position.y;
     simulate(world, body, WALK_FORWARD, 2);
-    // Everything reads solid, so the body is embedded and climbs; the point is
-    // that it never falls, which is what an air reading would have done.
-    expect(body.position.y).toBeGreaterThanOrEqual(startY);
+    // Not merely "does not fall": it must not drift or climb either. Unloaded
+    // reads as solid, so an embedded-escape here would launch the player.
+    expect(body.position).toEqual({ x: 8.5, y: 100, z: 8.5 });
+    expect(body.velocity.y).toBe(0);
+  });
+
+  it("starts falling once the terrain arrives", () => {
+    let loaded = false;
+    const world: WorldView = { ...ground(100), isLoaded: () => loaded };
+    const body = createBody({ x: 8.5, y: 140, z: 8.5 });
+    simulate(world, body, STILL, 1);
+    expect(body.position.y).toBe(140);
+    loaded = true;
+    simulate(world, body, STILL, 4);
+    expect(body.position.y).toBeLessThan(100.05);
+    expect(body.onGround).toBe(true);
   });
 
   it("climbs out when it starts embedded in terrain", () => {

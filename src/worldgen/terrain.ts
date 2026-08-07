@@ -4,6 +4,7 @@ import {
   EDGE_CLIFF_THICKNESS,
   OCEAN_SHELF_WIDTH,
   SEA_LEVEL,
+  SURFACE_EROSION,
   WORLD_EXTENT,
   voxels,
 } from "./constants";
@@ -127,4 +128,31 @@ export function sampleTerrain(seed: number, x: number, z: number, graph = alphaR
 
 export function terrainHeight(seed: number, x: number, z: number, graph?: RegionGraph): number {
   return sampleTerrain(seed, x, z, graph).height;
+}
+
+/**
+ * Per-column displacement of the *written* surface, in voxels.
+ *
+ * `sampleTerrain().height` is a smooth quantised field, and a broad hill built
+ * straight from it renders as concentric terraces — one flat ring per voxel of
+ * elevation. Displacing each column by a couple of voxels of coherent noise
+ * breaks those contours into an eroded bank (docs/ART-DIRECTION.md §0.2).
+ *
+ * Sampled at a ~5-voxel wavelength, so bumps are a few voxels across; a
+ * per-column hash would be white noise and read as static rather than erosion.
+ * The perimeter cliff and anything at or below the waterline stay clean.
+ *
+ * Exported because every writer of surface-anchored geometry has to agree on
+ * it. Terrain fill and tree roots using different ground is how trees end up
+ * floating or buried.
+ */
+export function surfaceErosionAt(seed: number, x: number, z: number, sample: TerrainSample): number {
+  if (sample.edgeCliff || sample.oceanShelf || sample.height <= SEA_LEVEL) return 0;
+  return Math.round(valueNoise2(seed ^ 0x2c1b_3f57, x / 5, z / 5) * SURFACE_EROSION);
+}
+
+/** The surface as actually built: smooth height plus erosion. */
+export function erodedSurfaceHeight(seed: number, x: number, z: number, graph?: RegionGraph): number {
+  const sample = sampleTerrain(seed, x, z, graph);
+  return sample.height + surfaceErosionAt(seed, x, z, sample);
 }

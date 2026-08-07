@@ -5,7 +5,7 @@ import { WORLDGEN_BLOCK_ID } from "./blocks";
 import { alphaRegionGraph } from "./regions";
 import { hash32 } from "./random";
 import { placedStructures, stampStructures } from "./structures";
-import { sampleTerrain } from "./terrain";
+import { sampleTerrain, surfaceErosionAt } from "./terrain";
 
 const AIR = 0;
 const STONE = 1;
@@ -49,6 +49,27 @@ export function generate(seed: number, cx: number, cy: number, cz: number): Pale
     worldMinZ + CHUNK_SIZE - 1,
   );
 
+  /**
+   * Footprints of authored structures overlapping this chunk, in world XZ.
+   *
+   * Prefabs are conformed to the *smooth* surface, so their columns must not be
+   * eroded — otherwise a couple of voxels of terrain bank intrudes into the
+   * base course and the structure reads as half-buried. A rotated prefab's
+   * footprint is bounded by its longest horizontal side, which is what the max
+   * below covers without having to reproduce the rotation maths here.
+   */
+  const structurePads = placements
+    .map((placement) => {
+      const span = Math.max(placement.prefab.size[0], placement.prefab.size[2]);
+      return { minX: placement.originX, minZ: placement.originZ, maxX: placement.originX + span, maxZ: placement.originZ + span };
+    })
+    .filter((pad) => pad.maxX >= worldMinX && pad.minX <= worldMinX + CHUNK_SIZE - 1
+      && pad.maxZ >= worldMinZ && pad.minZ <= worldMinZ + CHUNK_SIZE - 1);
+
+  const onStructurePad = (worldX: number, worldZ: number): boolean => structurePads.some(
+    (pad) => worldX >= pad.minX && worldX <= pad.maxX && worldZ >= pad.minZ && worldZ <= pad.maxZ,
+  );
+
   for (let z = 0; z < CHUNK_SIZE; z += 1) {
     for (let x = 0; x < CHUNK_SIZE; x += 1) {
       const worldX = worldMinX + x;
@@ -58,19 +79,25 @@ export function generate(seed: number, cx: number, cy: number, cz: number): Pale
         && hash32(normalizedSeed ^ 0x4f1b_77a3, worldX, 0, worldZ) % 11 === 0
         && caveSampler.passAt(worldX, terrain.height, worldZ, terrain.height) !== "entrance";
       const columnIndex = x + z * CHUNK_SIZE;
+      // `surfaces` stays the *smooth* height. Caves, structure conformance and
+      // the terrain-continuity invariant are all defined against it; only the
+      // blocks actually written below carry the erosion.
       surfaces[columnIndex] = terrain.height;
       cliffColumns[columnIndex] = terrain.edgeCliff ? 1 : 0;
+      const filledHeight = onStructurePad(worldX, worldZ)
+        ? terrain.height
+        : terrain.height + surfaceErosionAt(normalizedSeed, worldX, worldZ, terrain);
       for (let y = 0; y < CHUNK_SIZE; y += 1) {
         const worldY = worldMinY + y;
         let block = AIR;
-        if (terrain.edgeCliff || worldY <= terrain.height) {
-          if (terrain.edgeCliff || worldY < terrain.height - 3 || terrain.oceanShelf) block = STONE;
-          else if (worldY < terrain.height) block = DIRT;
+        if (terrain.edgeCliff || worldY <= filledHeight) {
+          if (terrain.edgeCliff || worldY < filledHeight - 3 || terrain.oceanShelf) block = STONE;
+          else if (worldY < filledHeight) block = DIRT;
           else if (terrain.biome === "coast") block = SAND;
           else block = terrain.biome === "plains" ? PLAINS_GRASS : GRASS;
         } else if (worldY <= SEA_LEVEL) {
           block = WATER;
-        } else if (groundCover && worldY === terrain.height + 1) {
+        } else if (groundCover && worldY === filledHeight + 1) {
           block = FOREST_GROUND_COVER;
         }
         if (block !== AIR) {

@@ -2,7 +2,7 @@ import { SEA_LEVEL, WORLD_HEIGHT } from "../sim/world/constants";
 import { WORLDGEN_BLOCK_ID } from "./blocks";
 import { voxels } from "./constants";
 import { hash32, hashFloat, hashSigned } from "./random";
-import { terrainHeight } from "./terrain";
+import { erodedSurfaceHeight } from "./terrain";
 import type { BiomeId, RegionGraph } from "./types";
 
 /**
@@ -94,7 +94,10 @@ export function treeAt(
   const jitter = TREE_CELL * 0.36;
   const x = Math.round(cellX * TREE_CELL + TREE_CELL / 2 + hashSigned(seed ^ 0x51a3_7c0d, cellX, 0, cellZ) * jitter);
   const z = Math.round(cellZ * TREE_CELL + TREE_CELL / 2 + hashSigned(seed ^ 0x7d17_9b41, cellX, 0, cellZ) * jitter);
-  const groundY = terrainHeight(seed, x, z, graph);
+  // The eroded surface, not the smooth field: the terrain fill displaces each
+  // column by a couple of voxels, and a trunk rooted at the smooth height would
+  // float over a hollow or be buried by a mound.
+  const groundY = erodedSurfaceHeight(seed, x, z, graph);
   // Nothing takes root below the waterline or on the perimeter cliff.
   if (groundY <= SEA_LEVEL + voxels(0.5) || groundY >= WORLD_HEIGHT - MAX_VEGETATION_HEIGHT - 2) return null;
   const trunkRadius = TRUNK_RADIUS_MIN + Math.floor(hashFloat(seed ^ 0x6f0b_2d95, cellX, 1, cellZ) * (TRUNK_RADIUS_SPAN + 1));

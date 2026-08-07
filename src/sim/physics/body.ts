@@ -91,6 +91,25 @@ function blocked(world: WorldView, x: number, y: number, z: number): boolean {
   return world.isSolid(x, y, z);
 }
 
+/**
+ * True when every voxel the body occupies, plus the voxel under its feet, is in
+ * a resident sub-chunk. Callers use this to tell "standing in mid-air" from
+ * "standing where the terrain has not arrived yet".
+ */
+export function bodyChunksLoaded(world: WorldView, position: Vec3): boolean {
+  const half = PLAYER_WIDTH / 2;
+  const minY = Math.floor(position.y) - 1;
+  const maxY = Math.floor(position.y + PLAYER_HEIGHT);
+  for (let y = minY; y <= maxY; y += 1) {
+    for (const z of [position.z - half, position.z + half]) {
+      for (const x of [position.x - half, position.x + half]) {
+        if (!world.isLoaded(Math.floor(x), y, Math.floor(z))) return false;
+      }
+    }
+  }
+  return true;
+}
+
 /** True when the body's AABB overlaps any solid voxel. */
 export function intersectsSolid(world: WorldView, position: Vec3): boolean {
   const half = PLAYER_WIDTH / 2;
@@ -184,6 +203,12 @@ export function stepBody(
   tuning: PhysicsTuning = DEFAULT_TUNING,
 ): void {
   if (seconds <= 0) return;
+
+  // Terrain under the body has not streamed in yet. Hold position entirely:
+  // gravity here would drop the player through a floor that does not exist
+  // yet, and the embedded-escape below would launch them into the sky, since
+  // unloaded reads as solid.
+  if (!bodyChunksLoaded(world, body.position)) return;
 
   // A body that starts embedded — spawned inside terrain, or terrain placed
   // into it — climbs out rather than being frozen by the bisection below.
