@@ -1,150 +1,168 @@
 /**
- * The character panel: paper doll, the seven equipment slots, and the stat
- * block — the spec sheet's "CHARACTER & PROGRESSION" card, made live.
+ * The character panel: paper doll, seven equipment slots, stats, attributes.
  *
- * Slot callouts sit exactly where the sheet puts them: helmet / chest / legs /
- * boots down the left of the figure, weapon / offhand / accessory down the
- * right. The figure is DOM, not an image, so equipping a piece can tint the
- * matching body part — the cheapest possible "my gear is on" feedback until the
- * renderer can show the avatar itself.
+ * Laid out from the spec sheet's CHARACTER & PROGRESSION block — helmet, chest,
+ * legs and boots called out down the left of the figure, weapon, offhand and
+ * accessory down the right, stats and attributes stacked beside it. The order
+ * is `EQUIP_SLOTS`, so index 0–3 land in the left column and 4–6 in the right,
+ * and the arrow keys walk those same two columns around the doll.
+ *
+ * The doll is a CSS voxel figure, not an image: oblique top and side faces on
+ * every block, and gear overlays (cap, jerkin, trousers, boots, blade, shield)
+ * that appear only when the piece is actually equipped.
  */
 import { el, pct } from "./dom";
-import { EQUIP_LABELS, EQUIP_SLOTS, type EquipSlot } from "./items";
-import { createSlotCell, paintCell, type SlotHandlers } from "./slot-grid";
+import { EQUIP_LABELS, EQUIP_SLOTS } from "./items";
+import { SlotGrid, type SlotHandlers } from "./slot-grid";
 import type { UiState } from "./inventory";
 
-/** Left column reads top-down as armour; right column as what you hold and wear. */
-const LEFT: readonly EquipSlot[] = ["helmet", "chest", "legs", "boots"];
-const RIGHT: readonly EquipSlot[] = ["weapon", "offhand", "accessory"];
+/** Armour slots are the left column; the rest hang down the right. */
+const LEFT_COLUMN = 4;
 
-const AVATAR_PARTS = [
-  "hair",
-  "head",
-  "face",
-  "torso",
-  "belt",
-  "arm-l",
-  "arm-r",
-  "hand-l",
-  "hand-r",
-  "leg-l",
-  "leg-r",
-  "boot-l",
-  "boot-r",
-] as const;
+/** Arrow keys follow the two visual columns around the doll. */
+function equipNavigate(from: number, key: string): number | null {
+  const left = from < LEFT_COLUMN;
+  switch (key) {
+    case "ArrowDown":
+      return from + 1 < (left ? LEFT_COLUMN : EQUIP_SLOTS.length) ? from + 1 : null;
+    case "ArrowUp":
+      return left ? (from > 0 ? from - 1 : null) : from > LEFT_COLUMN ? from - 1 : null;
+    case "ArrowRight":
+      return left && from + LEFT_COLUMN < EQUIP_SLOTS.length ? from + LEFT_COLUMN : null;
+    case "ArrowLeft":
+      return left ? null : from - LEFT_COLUMN;
+    default:
+      return null;
+  }
+}
+
+/** The doll's body blocks, outermost first — each is one tinted voxel box. */
+const BODY_PARTS = ["hair", "head", "torso", "arm-l", "arm-r", "leg-l", "leg-r"] as const;
+
+/** Gear overlays, one per equipment slot, hidden until the slot is filled. */
+const GEAR_PARTS = [...EQUIP_SLOTS] as const;
 
 export class CharacterPanel {
   readonly root: HTMLElement;
-  readonly cells: readonly HTMLButtonElement[];
+  readonly equipment: SlotGrid;
 
-  #avatar: HTMLElement;
-  #hpFill: HTMLElement;
-  #hpLabel: HTMLElement;
-  #staminaFill: HTMLElement;
-  #staminaLabel: HTMLElement;
-  #foodFill: HTMLElement;
-  #foodLabel: HTMLElement;
-  #xpFill: HTMLElement;
-  #xpLabel: HTMLElement;
-  #level: HTMLElement;
+  #doll: HTMLElement;
   #name: HTMLElement;
+  #level: HTMLElement;
+  #bars = new Map<string, HTMLElement>();
+  #values = new Map<string, HTMLElement>();
+  #xpValue: HTMLElement;
   #attributes: HTMLElement;
 
   constructor(handlers: SlotHandlers) {
     this.root = el("div", "character");
 
-    const cells: HTMLButtonElement[] = [];
-    const column = (slots: readonly EquipSlot[], side: string): HTMLElement => {
-      const col = el("div", `equip-col equip-col--${side}`);
-      for (const slot of slots) {
-        const index = EQUIP_SLOTS.indexOf(slot);
-        const wrap = el("div", "equip");
-        const label = el("span", "equip__label");
-        label.textContent = EQUIP_LABELS[slot];
-        const cell = createSlotCell("equipment", index, handlers);
-        cell.classList.add("slot--equip");
-        cell.dataset["emptyLabel"] = `${EQUIP_LABELS[slot]} slot, empty`;
-        cell.dataset["equip"] = slot;
-        cell.tabIndex = index === 0 ? 0 : -1;
-        cells[index] = cell;
-        wrap.append(label, cell);
-        col.append(wrap);
-      }
-      return col;
-    };
+    this.equipment = new SlotGrid(
+      "equipment",
+      EQUIP_SLOTS.length,
+      {
+        columns: 2,
+        label: "Equipment",
+        className: "slots--equip",
+        navigate: equipNavigate,
+      },
+      handlers,
+    );
 
-    this.#avatar = el("div", "avatar");
-    for (const part of AVATAR_PARTS) this.#avatar.append(el("i", `avatar__${part}`));
+    for (let i = 0; i < EQUIP_SLOTS.length; i++) {
+      const slot = EQUIP_SLOTS[i];
+      const cell = this.equipment.cells[i];
+      if (!slot || !cell) continue;
+      const label = EQUIP_LABELS[slot];
+      cell.dataset["emptyLabel"] = `${label} slot, empty`;
+      cell.dataset["equip"] = slot;
+    }
 
-    const doll = el("div", "doll");
-    doll.append(column(LEFT, "left"), this.#avatar, column(RIGHT, "right"));
-    this.cells = cells;
+    for (let i = 0; i < EQUIP_SLOTS.length; i++) {
+      const slot = EQUIP_SLOTS[i];
+      if (!slot) continue;
+      const callout = el("span", "equip__callout");
+      callout.dataset["callout"] = slot;
+      callout.textContent = EQUIP_LABELS[slot];
+      this.equipment.root.append(callout);
+    }
 
-    const stats = el("div", "stats");
-    this.#name = el("div", "stats__name");
-    this.#level = el("span", "stats__level");
-    const nameRow = el("div", "stats__head");
-    nameRow.append(this.#name, this.#level);
+    this.#doll = el("div", "doll");
+    for (const part of BODY_PARTS) this.#doll.append(el("i", `doll__${part}`));
+    for (const part of GEAR_PARTS) this.#doll.append(el("i", `doll__gear doll__${part}`));
+    this.equipment.root.append(this.#doll);
 
-    const bar = (
-      kind: string,
-      label: string,
-    ): { row: HTMLElement; fill: HTMLElement; value: HTMLElement } => {
-      const row = el("div", "stat");
-      const name = el("span", "stat__label");
-      name.textContent = label;
-      const track = el("div", `bar bar--${kind}`);
-      const fill = el("i", "bar__fill");
-      track.append(fill);
-      const value = el("span", "stat__value");
-      row.append(name, track, value);
-      return { row, fill, value };
-    };
+    const stats = el("div", "character__stats");
+    const head = el("div", "character__head");
+    this.#name = el("div", "character__name");
+    this.#level = el("div", "character__level");
+    head.append(this.#name, this.#level);
 
-    const hp = bar("hp", "HP");
-    const stamina = bar("stamina", "Stamina");
-    const food = bar("food", "Food");
-    const xp = bar("xp", "XP");
-    this.#hpFill = hp.fill;
-    this.#hpLabel = hp.value;
-    this.#staminaFill = stamina.fill;
-    this.#staminaLabel = stamina.value;
-    this.#foodFill = food.fill;
-    this.#foodLabel = food.value;
-    this.#xpFill = xp.fill;
-    this.#xpLabel = xp.value;
+    const meters = el("div", "character__meters");
+    for (const [key, label] of [
+      ["hp", "HP"],
+      ["stamina", "Stamina"],
+      ["food", "Food"],
+    ] as const) {
+      meters.append(this.#buildMeter(key, label));
+    }
 
-    const attrHead = el("div", "stats__eyebrow");
-    attrHead.textContent = "Attributes";
-    this.#attributes = el("dl", "attributes");
+    const xp = el("div", "character__xp");
+    const xpBar = el("div", "bar bar--thin bar--xp");
+    const xpFill = el("i", "bar__fill");
+    xpBar.append(xpFill);
+    this.#bars.set("xp", xpFill);
+    this.#xpValue = el("span", "character__xp-value");
+    xp.append(xpBar, this.#xpValue);
 
-    stats.append(nameRow, hp.row, stamina.row, food.row, xp.row, attrHead, this.#attributes);
-    this.root.append(doll, stats);
+    const attrTitle = el("h3", "section__title");
+    attrTitle.textContent = "Attributes";
+    this.#attributes = el("dl", "character__attrs");
+
+    stats.append(head, meters, xp, attrTitle, this.#attributes);
+    this.root.append(this.equipment.root, stats);
   }
 
-  update(state: UiState): void {
-    for (let i = 0; i < this.cells.length; i++) {
-      const cell = this.cells[i];
-      if (cell) paintCell(cell, state.equipment[i] ?? null);
-    }
+  #buildMeter(key: string, label: string): HTMLElement {
+    const row = el("div", "meter");
+    const name = el("span", "meter__label");
+    name.textContent = label;
+    const bar = el("div", `bar bar--${key}`);
+    const fill = el("i", "bar__fill");
+    bar.append(fill);
+    const value = el("span", "meter__value");
+    row.append(name, bar, value);
+    this.#bars.set(key, fill);
+    this.#values.set(key, value);
+    return row;
+  }
 
-    // The figure wears what the slots hold.
-    for (const slot of EQUIP_SLOTS) {
-      const index = EQUIP_SLOTS.indexOf(slot);
-      this.#avatar.dataset[slot] = String(state.equipment[index] != null);
-    }
-
+  paint(state: UiState): void {
     const c = state.character;
+    this.equipment.paint(state.equipment);
+
+    for (const [key, meter] of [
+      ["hp", c.hp],
+      ["stamina", c.stamina],
+      ["food", c.food],
+    ] as const) {
+      const fill = this.#bars.get(key);
+      if (fill) fill.style.width = pct(meter.current, meter.max);
+      const value = this.#values.get(key);
+      if (value) value.textContent = `${Math.ceil(meter.current)}/${meter.max}`;
+    }
+
+    const xpFill = this.#bars.get("xp");
+    if (xpFill) xpFill.style.width = pct(c.xp.current, c.xp.next);
+    this.#xpValue.textContent = `${c.xp.current}/${c.xp.next} XP`;
+
     this.#name.textContent = c.name;
     this.#level.textContent = `Level ${c.level}`;
-    this.#hpFill.style.width = pct(c.hp.current, c.hp.max);
-    this.#hpLabel.textContent = `${Math.ceil(c.hp.current)}/${c.hp.max}`;
-    this.#staminaFill.style.width = pct(c.stamina.current, c.stamina.max);
-    this.#staminaLabel.textContent = `${Math.ceil(c.stamina.current)}/${c.stamina.max}`;
-    this.#foodFill.style.width = pct(c.food.current, c.food.max);
-    this.#foodLabel.textContent = `${Math.ceil(c.food.current)}/${c.food.max}`;
-    this.#xpFill.style.width = pct(c.xp.current, c.xp.next);
-    this.#xpLabel.textContent = `${c.xp.current}/${c.xp.next}`;
+
+    for (let i = 0; i < EQUIP_SLOTS.length; i++) {
+      const slot = EQUIP_SLOTS[i];
+      if (slot) this.#doll.dataset[slot] = String(state.equipment[i] != null);
+    }
 
     this.#attributes.replaceChildren(
       ...c.attributes.flatMap(([label, value]) => {

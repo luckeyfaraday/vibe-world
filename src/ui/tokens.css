@@ -30,6 +30,15 @@
   --ink-dim: rgba(236, 228, 214, 0.62);
   --ink-faint: rgba(236, 228, 214, 0.38);
 
+  /* Depth — the black the HUD sits *in*, as opposed to the charcoal it is made
+     of. Bar troughs, slot wells and the shadow under every glyph come from
+     here, so "how dark is a hole" is one decision rather than forty. */
+  --shade: rgba(0, 0, 0, 0.45);
+  --shade-deep: rgba(0, 0, 0, 0.62);
+  --shade-ink: rgba(0, 0, 0, 0.88);
+  --ink-shadow: 0 1px 2px var(--shade-ink);
+  --inset: inset 0 1px 2px var(--shade-deep);
+
   /* Accent — lantern gold, the one warm colour the HUD is allowed ----------- */
   --accent: #f0b45a;
   --accent-bright: #ffd089;

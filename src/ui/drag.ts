@@ -1,165 +1,133 @@
 /**
- * The stack on the cursor.
+ * The stack that rides the pointer, and the gesture that carries it.
  *
- * Two gestures share one model, the way every inventory since 2009 has done it:
- *  - **press, drag, release** over a slot moves the stack there; release over
- *    anything else sends it home to the slot it was lifted from;
- *  - **click** picks the stack up and leaves it riding the pointer until the
- *    next click puts it down — so a long drag across a 45-slot grid is optional.
+ * Two ways to move an item, both driven from here and both ending in the same
+ * place — a `SlotRef` handed back to the host:
  *
- * Right-click splits on pickup (half) and drips on placement (one at a time).
+ *  - **drag**: press a slot, move past the slop threshold, release over another
+ *    slot. The release point is hit-tested, so the drop lands wherever the
+ *    pointer actually is rather than wherever the browser thinks the press
+ *    started.
+ *  - **click-carry**: press and release without moving. The stack stays on the
+ *    cursor and follows the pointer until the next press puts it down. This is
+ *    the interaction the reference games train, and it is the only one that
+ *    works on a trackpad.
  *
- * The controller owns no stacks. It reads the snapshot, decides what is legal
- * with `canAccept`, and emits intents; the ghost is painted from `state.cursor`.
+ * The ghost is a plain fixed-position element translated to the pointer. It is
+ * `pointer-events: none`, which is what lets `elementFromPoint` see the slot
+ * *under* the stack instead of the stack itself.
  */
+import { el } from "./dom";
 import { iconFor } from "./icons";
-import { el, clamp01 } from "./dom";
-import { canAccept, type UiIntent, type UiState } from "./inventory";
-import { flashReject, refAtPoint, type SlotAction } from "./slot-grid";
-import { wearBand } from "./tooltip";
+import type { ItemStack } from "./items";
+import type { SlotRef } from "./inventory";
+import { refAtPoint } from "./slot-grid";
 
-export interface DragHost {
-  /** The current snapshot. Read fresh after every emit — hosts apply synchronously. */
-  readonly state: () => UiState;
-  readonly emit: (intent: UiIntent) => void;
-}
+/**
+ * How far the pointer must travel before a press counts as a drag. A gesture
+ * constant, not a design value — it is measured in raw pointer units, which is
+ * why it is not a token.
+ */
+const DRAG_SLOP = 6;
 
-interface Point {
-  readonly x: number;
-  readonly y: number;
+export interface DragCallbacks {
+  /** Pointer released after a real drag; `null` when it missed every slot. */
+  readonly onDrop: (ref: SlotRef | null) => void;
 }
 
 export class DragController {
-  readonly ghost: HTMLElement;
+  readonly root: HTMLElement;
 
-  #host: DragHost;
   #icon: HTMLImageElement;
   #count: HTMLElement;
-  #wear: HTMLElement;
-  #wearFill: HTMLElement;
-
-  /** Pointer position at pickup, plus the slop that separates a click from a drag. */
-  #from: Point | null = null;
-  #slop = 0;
+  #x = 0;
+  #y = 0;
+  #tracking = false;
   #moved = false;
-  #at: Point = { x: 0, y: 0 };
+  #startX = 0;
+  #startY = 0;
 
-  constructor(host: DragHost, mount: HTMLElement = document.body) {
-    this.#host = host;
-    this.ghost = el("div", "drag-ghost");
-    this.ghost.hidden = true;
-    this.#icon = el("img", "drag-ghost__icon");
+  #onMove: (ev: PointerEvent) => void;
+  #onUp: (ev: PointerEvent) => void;
+
+  constructor(mount: HTMLElement, callbacks: DragCallbacks) {
+    this.root = el("div", "cursor-stack");
+    this.root.hidden = true;
+    this.#icon = el("img", "cursor-stack__icon");
     this.#icon.alt = "";
-    this.#count = el("span", "slot__count");
-    this.#wear = el("div", "slot__durability");
-    this.#wearFill = el("i");
-    this.#wear.append(this.#wearFill);
-    this.ghost.append(this.#icon, this.#count, this.#wear);
-    mount.append(this.ghost);
+    this.#count = el("span", "cursor-stack__count");
+    this.root.append(this.#icon, this.#count);
+    mount.append(this.root);
+
+    this.#onMove = (ev) => {
+      this.follow(ev.clientX, ev.clientY);
+      if (!this.#tracking || this.#moved) return;
+      if (Math.abs(ev.clientX - this.#startX) + Math.abs(ev.clientY - this.#startY) > DRAG_SLOP) {
+        this.#moved = true;
+        this.root.dataset["dragging"] = "true";
+      }
+    };
+
+    this.#onUp = (ev) => {
+      if (!this.#tracking) return;
+      const dragged = this.#moved;
+      this.#tracking = false;
+      this.#moved = false;
+      delete this.root.dataset["dragging"];
+      // A press that never moved is a click: the stack stays on the cursor and
+      // the next press decides where it goes.
+      if (dragged) callbacks.onDrop(refAtPoint(ev.clientX, ev.clientY));
+    };
 
     window.addEventListener("pointermove", this.#onMove);
     window.addEventListener("pointerup", this.#onUp);
     window.addEventListener("pointercancel", this.#onUp);
   }
 
+  /** Where the ghost currently sits, in viewport coordinates. */
+  get position(): { readonly x: number; readonly y: number } {
+    return { x: this.#x, y: this.#y };
+  }
+
+  /** True between passing the slop threshold and the release that ends it. */
+  get dragging(): boolean {
+    return this.#tracking && this.#moved;
+  }
+
+  /** Paint (or clear) the carried stack. */
+  setStack(stack: ItemStack | null): void {
+    this.root.hidden = stack === null;
+    if (!stack) {
+      this.#tracking = false;
+      this.#moved = false;
+      return;
+    }
+    this.#icon.src = iconFor(stack.itemId);
+    this.#count.textContent = stack.count > 1 ? String(stack.count) : "";
+  }
+
+  /** Move the ghost to a viewport point. */
+  follow(x: number, y: number): void {
+    this.#x = x;
+    this.#y = y;
+    // Centred on the pointer: the percentage half of the translate is the
+    // ghost's own size, so the icon does not shift when its count digits grow.
+    this.root.style.transform = `translate(calc(${x}px - 50%), calc(${y}px - 50%))`;
+  }
+
+  /** Arm the drag gesture from the press that lifted a stack. */
+  trackFrom(ev: PointerEvent): void {
+    this.#tracking = true;
+    this.#moved = false;
+    this.#startX = ev.clientX;
+    this.#startY = ev.clientY;
+    this.follow(ev.clientX, ev.clientY);
+  }
+
   destroy(): void {
     window.removeEventListener("pointermove", this.#onMove);
     window.removeEventListener("pointerup", this.#onUp);
     window.removeEventListener("pointercancel", this.#onUp);
-    this.ghost.remove();
+    this.root.remove();
   }
-
-  /** Handle a press on a slot: pick up if empty-handed, otherwise put down. */
-  press(action: SlotAction): void {
-    const before = this.#host.state();
-    const secondary = action.button === "secondary";
-
-    if (action.pointer) this.#at = { x: action.pointer.clientX, y: action.pointer.clientY };
-    else this.#at = centreOf(action.node);
-
-    if (before.cursor === null) {
-      this.#host.emit({ kind: "pick", ref: action.ref, mode: secondary ? "half" : "all" });
-      if (this.#host.state().cursor === null) {
-        flashReject(action.node);
-        return;
-      }
-      // Slop scales with the slot itself, so the same gesture reads the same at
-      // any --hud-unit (and on a phone, later).
-      this.#slop = action.node.offsetWidth * 0.2;
-      this.#from = this.#at;
-      this.#moved = false;
-      return;
-    }
-
-    if (!canAccept(before, action.ref, before.cursor.stack)) {
-      flashReject(action.node);
-      return;
-    }
-    this.#host.emit({ kind: "place", ref: action.ref, mode: secondary ? "one" : "all" });
-    if (this.#host.state() === before) flashReject(action.node);
-    this.#from = null;
-  }
-
-  /** Paint the ghost from the snapshot. Called after every state change. */
-  sync(state: UiState): void {
-    const cursor = state.cursor;
-    this.ghost.hidden = cursor === null;
-    if (!cursor) {
-      this.#from = null;
-      return;
-    }
-
-    const stack = cursor.stack;
-    this.#icon.src = iconFor(stack.itemId);
-    this.#count.textContent = stack.count > 1 ? String(stack.count) : "";
-    this.#wear.hidden = stack.durability === null;
-    if (stack.durability !== null) {
-      this.#wear.dataset["band"] = wearBand(stack.durability);
-      this.#wearFill.style.width = `${clamp01(stack.durability) * 100}%`;
-    }
-    this.#paintAt(this.#at);
-  }
-
-  /** Move the held stack to an exact viewport point — used by the pose hook. */
-  moveTo(x: number, y: number): void {
-    this.#at = { x, y };
-    this.#paintAt(this.#at);
-  }
-
-  #paintAt(p: Point): void {
-    this.ghost.style.transform = `translate3d(${p.x}px, ${p.y}px, 0) translate(-50%, -50%)`;
-  }
-
-  #onMove = (ev: PointerEvent): void => {
-    this.#at = { x: ev.clientX, y: ev.clientY };
-    if (!this.ghost.hidden) this.#paintAt(this.#at);
-
-    const from = this.#from;
-    if (from && Math.hypot(ev.clientX - from.x, ev.clientY - from.y) > this.#slop) {
-      this.#moved = true;
-    }
-  };
-
-  #onUp = (ev: PointerEvent): void => {
-    const from = this.#from;
-    this.#from = null;
-    // A press that never travelled is a click: the stack stays on the cursor
-    // and the next click places it.
-    if (!from || !this.#moved) return;
-
-    const state = this.#host.state();
-    if (state.cursor === null) return;
-
-    const ref = refAtPoint(ev.clientX, ev.clientY);
-    if (ref && canAccept(state, ref, state.cursor.stack)) {
-      this.#host.emit({ kind: "place", ref, mode: "all" });
-    } else {
-      this.#host.emit({ kind: "return" });
-    }
-  };
 }
-
-const centreOf = (node: HTMLElement): Point => {
-  const r = node.getBoundingClientRect();
-  return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
-};

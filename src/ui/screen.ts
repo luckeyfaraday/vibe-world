@@ -1,76 +1,85 @@
 /**
- * The base every full-window panel sits on: scrim, titled surface, close
- * affordance, and a focus trap.
+ * The modal shell every full-window panel shares.
  *
- * A screen is modal in the sense that matters for a game — while it is open the
- * keyboard belongs to it. Tab cannot walk out of the panel into the page behind,
- * because a player who tabs into invisible browser chrome and then presses Enter
- * has no idea what they just did.
+ * Scrim, titled panel, close affordance, and — the part that is easy to skip
+ * and impossible to retrofit — a real focus trap. While a screen is open, Tab
+ * cycles inside it and cannot reach the page behind, because a keyboard user
+ * who tabs out of an open inventory has no way back in.
+ *
+ * The trap walks the tree for anything with a non-negative `tabIndex` rather
+ * than matching a selector, which is why `SlotGrid`'s roving tabindex works
+ * with it for free: a 36-slot grid contributes exactly one stop.
  */
 import { el, button } from "./dom";
-import type { SlotArea, SlotRef, UiState } from "./inventory";
 
-export type ScreenId = "inventory" | "workbench" | "container" | "death";
+export interface ScreenOptions {
+  /** A close button and Escape both dismiss it. Death opts out. */
+  readonly closable?: boolean;
+  readonly className?: string;
+}
 
-const FOCUSABLE = [
-  'button:not([disabled]):not([tabindex="-1"])',
-  "[href]",
-  "input:not([disabled])",
-  "select:not([disabled])",
-  "textarea:not([disabled])",
-  '[tabindex]:not([tabindex="-1"])',
-].join(", ");
+/** Everything in the panel a keyboard can land on, in document order. */
+export function focusables(root: HTMLElement): HTMLElement[] {
+  const out: HTMLElement[] = [];
+  const visit = (node: Element): void => {
+    for (const child of Array.from(node.children)) {
+      if (!(child instanceof HTMLElement) || child.hidden) continue;
+      if (child.tabIndex >= 0) out.push(child);
+      visit(child);
+    }
+  };
+  visit(root);
+  return out;
+}
 
-export abstract class Screen {
+export class Screen {
   readonly root: HTMLElement;
   readonly panel: HTMLElement;
   readonly body: HTMLElement;
+  readonly closable: boolean;
 
-  /** False for the death overlay: you do not get to dismiss being dead. */
-  readonly dismissible: boolean;
+  /** Called when the screen dismisses itself, so the host can pop its stack. */
+  onDismiss: (() => void) | null = null;
 
-  #open = false;
-  #restore: HTMLElement | null = null;
-  #header: HTMLElement;
   #title: HTMLElement;
+  #restoreTo: HTMLElement | null = null;
 
-  constructor(
-    readonly id: ScreenId,
-    title: string,
-    options: { readonly dismissible?: boolean; readonly onClose?: () => void } = {},
-  ) {
-    this.dismissible = options.dismissible ?? true;
+  constructor(readonly id: string, title: string, options: ScreenOptions = {}) {
+    this.closable = options.closable ?? true;
 
-    this.root = el("div", "screen");
+    this.root = el("div", `screen ${options.className ?? ""}`.trim());
     this.root.dataset["screen"] = id;
     this.root.hidden = true;
 
+    const scrim = el("div", "screen__scrim");
     this.panel = el("section", "screen__panel");
     this.panel.setAttribute("role", "dialog");
     this.panel.setAttribute("aria-modal", "true");
     this.panel.setAttribute("aria-label", title);
 
-    this.#header = el("header", "screen__header");
+    const head = el("header", "screen__head");
     this.#title = el("h2", "screen__title");
     this.#title.textContent = title;
-    this.#header.append(this.#title);
+    head.append(this.#title);
 
-    if (this.dismissible) {
+    if (this.closable) {
       const close = button("screen__close", "✕");
       close.setAttribute("aria-label", `Close ${title}`);
-      close.addEventListener("click", () => options.onClose?.());
-      this.#header.append(close);
+      close.addEventListener("click", () => this.onDismiss?.());
+      head.append(close);
+      // A click on the scrim is the same gesture as pressing Escape.
+      scrim.addEventListener("pointerdown", () => this.onDismiss?.());
     }
 
     this.body = el("div", "screen__body");
-    this.panel.append(this.#header, this.body);
-    this.root.append(this.panel);
+    this.panel.append(head, this.body);
+    this.root.append(scrim, this.panel);
 
-    this.panel.addEventListener("keydown", this.#trap);
+    this.root.addEventListener("keydown", (ev) => this.#trap(ev));
   }
 
   get isOpen(): boolean {
-    return this.#open;
+    return !this.root.hidden;
   }
 
   setTitle(title: string): void {
@@ -79,67 +88,40 @@ export abstract class Screen {
   }
 
   open(): void {
-    if (this.#open) return;
-    this.#open = true;
-    this.#restore = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    if (this.isOpen) return;
+    const active = document.activeElement;
+    this.#restoreTo = active instanceof HTMLElement ? active : null;
     this.root.hidden = false;
-    document.addEventListener("focusin", this.#guard, true);
     this.focusFirst();
   }
 
   close(): void {
-    if (!this.#open) return;
-    this.#open = false;
+    if (!this.isOpen) return;
     this.root.hidden = true;
-    document.removeEventListener("focusin", this.#guard, true);
-    this.#restore?.focus();
-    this.#restore = null;
+    this.#restoreTo?.focus();
+    this.#restoreTo = null;
   }
 
+  /** Where focus lands on open. Screens with a grid override this. */
   focusFirst(): void {
-    this.#focusable()[0]?.focus();
+    focusables(this.panel)[0]?.focus();
   }
 
-  /** Render a snapshot. Same contract as `Hud.update`: read-only, idempotent. */
-  abstract update(state: UiState): void;
-
-  /**
-   * Where a shift-click from `ref` should try to land, in order of preference.
-   * Empty means this screen has nothing to bulk-transfer.
-   */
-  quickTargets(_ref: SlotRef): readonly SlotArea[] {
-    return [];
-  }
-
-  #focusable(): HTMLElement[] {
-    return [...this.panel.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
-      (node) => node.offsetParent !== null || node === document.activeElement,
-    );
-  }
-
-  #trap = (ev: KeyboardEvent): void => {
+  #trap(ev: KeyboardEvent): void {
     if (ev.key !== "Tab") return;
-    const items = this.#focusable();
-    const first = items[0];
-    const last = items[items.length - 1];
-    if (!first || !last) return;
-
-    if (ev.shiftKey && document.activeElement === first) {
-      ev.preventDefault();
-      last.focus();
-    } else if (!ev.shiftKey && document.activeElement === last) {
-      ev.preventDefault();
-      first.focus();
-    }
-  };
-
-  /** Focus that escaped the panel — by a stray click or a browser shortcut — comes back. */
-  #guard = (ev: FocusEvent): void => {
-    if (!this.#open) return;
-    const target = ev.target;
-    if (target instanceof Node && !this.panel.contains(target)) {
-      ev.stopPropagation();
-      this.focusFirst();
-    }
-  };
+    const stops = focusables(this.panel);
+    if (stops.length === 0) return;
+    const active = document.activeElement;
+    const from = active instanceof HTMLElement ? stops.indexOf(active) : -1;
+    const last = stops.length - 1;
+    const to = ev.shiftKey
+      ? from <= 0
+        ? last
+        : from - 1
+      : from === -1 || from === last
+        ? 0
+        : from + 1;
+    ev.preventDefault();
+    stops[to]?.focus();
+  }
 }

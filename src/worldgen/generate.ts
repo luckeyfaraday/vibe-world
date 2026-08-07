@@ -87,19 +87,24 @@ export function generate(seed: number, cx: number, cy: number, cz: number): Pale
 
   stampStructures(normalizedSeed, graph, placements, chunk, protectedBlocks, cx, cy, cz);
 
+  // A null volume is the sampler's "nothing carved here" signal — it allocates
+  // the pass buffer only on first carve, and most chunks never touch a cave.
+  // Skipping the sweep is exactly equivalent to reading `solid` everywhere.
   const cavePasses = caveSampler.sampleVolume(worldMinY, surfaces);
-  for (let y = 0; y < CHUNK_SIZE; y += 1) {
-    for (let z = 0; z < CHUNK_SIZE; z += 1) {
-      for (let x = 0; x < CHUNK_SIZE; x += 1) {
-        const index = blockIndex(x, y, z);
-        const columnIndex = x + z * CHUNK_SIZE;
-        if (cliffColumns[columnIndex] === 1) continue;
-        const cavePass = cavePasses[index] ?? CAVE_PASS_CODE.solid;
-        // Entrance connectors are a world invariant. They win even if a future
-        // prefab is authored too close; all other cave passes preserve stamps.
-        if (cavePass === CAVE_PASS_CODE.entrance
-          || (cavePass !== CAVE_PASS_CODE.solid && protectedBlocks[index] !== 1)) {
-          chunk.set(x, y, z, AIR);
+  if (cavePasses) {
+    for (let y = 0; y < CHUNK_SIZE; y += 1) {
+      for (let z = 0; z < CHUNK_SIZE; z += 1) {
+        for (let x = 0; x < CHUNK_SIZE; x += 1) {
+          const index = blockIndex(x, y, z);
+          const columnIndex = x + z * CHUNK_SIZE;
+          if (cliffColumns[columnIndex] === 1) continue;
+          const cavePass = cavePasses[index] ?? CAVE_PASS_CODE.solid;
+          // Entrance connectors are a world invariant. They win even if a future
+          // prefab is authored too close; all other cave passes preserve stamps.
+          if (cavePass === CAVE_PASS_CODE.entrance
+            || (cavePass !== CAVE_PASS_CODE.solid && protectedBlocks[index] !== 1)) {
+            chunk.set(x, y, z, AIR);
+          }
         }
       }
     }

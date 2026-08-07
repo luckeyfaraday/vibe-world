@@ -1,0 +1,54 @@
+/**
+ * Design-harness chrome — the backdrop stage and the key legend.
+ *
+ * Only ui-dev.html loads this. It is here rather than inline in the page so the
+ * harness obeys the same rule as the UI it hosts: no literal colours or lengths
+ * outside tokens.css.
+ */
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: var(--surface-strong);
+}
+
+/* A reference still from references/, so contrast is judged against the art
+   the panels will actually sit on rather than a flat grey. */
+#stage {
+  position: fixed;
+  inset: 0;
+  background-size: cover;
+  background-position: center;
+}
+
+#help {
+  position: fixed;
+  left: 50%;
+  top: var(--hud-gap);
+  z-index: 80;
+  transform: translateX(-50%);
+  padding: calc(var(--hud-pad) * 0.4) calc(var(--hud-pad) * 0.9);
+  font-family: var(--font);
+  font-size: var(--fs-xs);
+  letter-spacing: 0.04em;
+  color: var(--ink-faint);
+  background: var(--surface-strong);
+  border: var(--hairline) solid var(--edge);
+  border-radius: var(--radius);
+  pointer-events: none;
+}
+
+/* Screenshot runs pass ?chrome=0 so the legend never lands in a still. */
+#help[hidden] {
+  display: none;
+}
+
+/* Presentation mode: the focus ring a panel opens with is incidental chrome,
+   so stills hide it. Specificity beats screens.css' :where() rule, and only
+   this harness page ever gets the class — keyboard behaviour is untouched. */
+.ui-shot :focus,
+.ui-shot :focus-visible {
+  outline: none;
+}

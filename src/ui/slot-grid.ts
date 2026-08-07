@@ -40,8 +40,18 @@ export function refAtPoint(x: number, y: number): SlotRef | null {
   return area === undefined || Number.isNaN(index) ? null : slotRef(area as SlotArea, index);
 }
 
-export function cellFor(ref: SlotRef): HTMLElement | null {
-  return document.querySelector<HTMLElement>(
+/** Anything that can be searched — an open screen's root, or the document. */
+export type QueryRoot = Pick<ParentNode, "querySelector">;
+
+/**
+ * The cell for a ref, searched inside `root`.
+ *
+ * Scoping matters: every screen renders its own copy of the backpack, so a
+ * document-wide lookup for `inventory:0` would find the hidden one about a
+ * third of the time. Callers pass the panel that is actually in front.
+ */
+export function cellFor(ref: SlotRef, root: QueryRoot = document): HTMLElement | null {
+  return root.querySelector<HTMLElement>(
     `[data-slot-area="${ref.area}"][data-slot-index="${ref.index}"]`,
   );
 }
@@ -157,6 +167,8 @@ export interface GridOptions {
   /** Draw 1–9 key hints, the way the HUD hotbar does. */
   readonly keyHints?: boolean;
   readonly className?: string;
+  /** Arrow-key target override for grids whose visual layout is not row-major; null means the arrow leads nowhere. */
+  readonly navigate?: (from: number, key: string) => number | null;
 }
 
 /**
@@ -171,6 +183,7 @@ export class SlotGrid {
   readonly cells: readonly HTMLButtonElement[];
 
   #active = 0;
+  #navigate: ((from: number, key: string) => number | null) | undefined;
 
   constructor(
     readonly area: SlotArea,
@@ -178,6 +191,7 @@ export class SlotGrid {
     options: GridOptions,
     handlers: SlotHandlers,
   ) {
+    this.#navigate = options.navigate;
     this.root = el("div", `slots ${options.className ?? ""}`.trim());
     this.root.setAttribute("role", "group");
     this.root.setAttribute("aria-label", options.label);
@@ -228,15 +242,20 @@ export class SlotGrid {
   }
 
   #nav(ev: KeyboardEvent, from: number, columns: number, count: number): void {
-    const step =
-      ev.key === "ArrowRight" ? 1
-      : ev.key === "ArrowLeft" ? -1
-      : ev.key === "ArrowDown" ? columns
-      : ev.key === "ArrowUp" ? -columns
-      : 0;
-    if (step === 0) return;
-    const to = from + step;
-    if (to < 0 || to >= count) return;
+    let to: number | null;
+    if (this.#navigate) {
+      to = this.#navigate(from, ev.key);
+    } else {
+      const step =
+        ev.key === "ArrowRight" ? 1
+        : ev.key === "ArrowLeft" ? -1
+        : ev.key === "ArrowDown" ? columns
+        : ev.key === "ArrowUp" ? -columns
+        : 0;
+      if (step === 0) return;
+      to = from + step;
+    }
+    if (to === null || to === from || to < 0 || to >= count) return;
     ev.preventDefault();
     ev.stopPropagation();
     this.#setActive(to);

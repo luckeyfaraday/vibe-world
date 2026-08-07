@@ -1,58 +1,70 @@
 /**
- * Death overlay.
+ * Death and respawn.
  *
- * The world stays visible and stays lit — it is dimmed and pushed warm-red, not
- * blacked out, because seeing the cliff you fell off is half the lesson. States
- * the cause in one line, says what it cost, and offers exactly one action.
+ * The one screen that is not dismissible: Escape and E do nothing here, because
+ * there is no state to go back to — the only way out is the respawn button. It
+ * is built on `Screen` anyway, so the focus trap is the same one every other
+ * panel uses and the button cannot be tabbed away from.
  *
- * This is the one screen that is not dismissible: there is no "back to the
- * game" from here, only respawn.
+ * The world behind is dimmed and drained rather than hidden: you should be able
+ * to see where you died. The scrim carries a red cast (`--scrim-death`), which
+ * is the whole of the "danger" signal — the tone stays playful-tense, never
+ * gory (docs/ART-DIRECTION.md anti-patterns).
  */
-import { el, button } from "./dom";
+import { button, el } from "./dom";
 import { Screen } from "./screen";
-import type { UiState } from "./inventory";
+import type { DeathState } from "./inventory";
 
 export class DeathOverlay extends Screen {
   readonly respawnButton: HTMLButtonElement;
 
   #cause: HTMLElement;
-  #detail: HTMLElement;
-  #where: HTMLElement;
+  #killedBy: HTMLElement;
+  #details: HTMLElement;
 
-  constructor(onRespawn: () => void) {
-    super("death", "You died", { dismissible: false });
-    this.root.classList.add("screen--death");
-    this.panel.classList.add("screen__panel--death");
-
-    const title = el("div", "death__title");
-    title.textContent = "You Died";
+  constructor() {
+    super("death", "You Died", { closable: false, className: "screen--death" });
 
     this.#cause = el("p", "death__cause");
-    this.#detail = el("p", "death__detail");
+    this.#killedBy = el("p", "death__killer");
+    this.#details = el("dl", "death__details");
 
-    this.respawnButton = button("btn btn--primary", "Respawn");
-    this.respawnButton.addEventListener("click", onRespawn);
+    this.respawnButton = button("btn btn--primary death__respawn", "Respawn");
+    const actions = el("div", "death__actions");
+    actions.append(this.respawnButton);
 
-    this.#where = el("p", "death__where");
-
-    this.body.append(title, this.#cause, this.#detail, this.respawnButton, this.#where);
-  }
-
-  override update(state: UiState): void {
-    const death = state.death;
-    if (!death) return;
-
-    this.#cause.textContent = death.killedBy
-      ? `Slain by ${death.killedBy}`
-      : death.cause;
-    this.#detail.textContent =
-      death.stacksDropped > 0
-        ? `${death.stacksDropped} stacks dropped where you fell.`
-        : "You were carrying nothing.";
-    this.#where.textContent = `Respawn point: ${death.respawnAt}`;
+    this.body.append(this.#cause, this.#killedBy, this.#details, actions);
   }
 
   override focusFirst(): void {
     this.respawnButton.focus();
+  }
+
+  /** Paint the death report. Safe to call while hidden. */
+  paint(state: DeathState | null): void {
+    if (!state) return;
+    this.#cause.textContent = state.cause;
+    this.#killedBy.textContent = state.killedBy === null ? "" : `Killed by ${state.killedBy}`;
+    this.#killedBy.hidden = state.killedBy === null;
+
+    const rows: (readonly [string, string])[] = [
+      ["Respawn point", state.respawnAt],
+      [
+        "Items dropped",
+        state.stacksDropped === 0
+          ? "Nothing — you were carrying nothing"
+          : `${state.stacksDropped} stack${state.stacksDropped === 1 ? "" : "s"} left where you fell`,
+      ],
+    ];
+
+    this.#details.replaceChildren(
+      ...rows.flatMap(([label, value]) => {
+        const dt = el("dt");
+        dt.textContent = label;
+        const dd = el("dd");
+        dd.textContent = value;
+        return [dt, dd];
+      }),
+    );
   }
 }
