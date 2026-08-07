@@ -19,16 +19,34 @@ against it aimed at the wrong target. The references show the opposite:
 
 | | Wrong (what we built) | Right (the references) |
 |---|---|---|
-| Voxel size | 1 m | **0.25 m — four per metre** |
+| Voxel size | 1 m | **0.125 m — eight per metre** |
 | Surface | Texture atlas / array texture | **One flat colour per voxel** |
 | Detail source | Texture pixels | **Geometry density + light** |
 | Grass | A green texture on a flat top face | **3D blades, 2–6 voxels tall, varying height** |
 | Cliff face | A smooth staircase of big blocks | **Thousands of small cubes at varying depth** |
 | Tree canopy | Cubes with a leaf texture | **Thousands of green voxels, per-voxel colour jitter** |
 
-A tree trunk is 8–12 voxels across. A door is ~6 voxels wide. A stone course in
-a wall is 1–2 voxels tall. Grass blades are 1 voxel wide. Use those as the
-sanity check on scale in any screenshot.
+### How the scale was measured
+
+Not guessed — counted off the references, and the number moved twice, so verify
+before changing it:
+
+| Reference | Feature | Count | Implies |
+|---|---|---|---|
+| `vibeshot 01-55-32` (cave) | central rock pillar, ~1.5 m wide | ~12 voxels | ~8 / m |
+| `ss_0a2cb8d8` (house) | stone courses on the tower wall | ~10 per m | ~10 / m |
+| `ss_cbd3760c` (dirt bank) | eroded bank face | very fine | ≥8 / m |
+
+**Eight per metre** is the conservative read. Sanity checks for any screenshot:
+
+- Tree trunk: **12–16 voxels** across
+- Grass blade: **1–2 voxels** wide, **4–12** tall
+- Stone course in a wall: **1–2 voxels** tall
+- Door: **~12 voxels** wide
+
+**Held items and small props are modelled at twice terrain resolution** (16 / m).
+In the cave capture the torch flame and hammer head are visibly finer than the
+cave wall behind them — they are separate voxel models, not world voxels.
 
 **There are no textures in this renderer.** Voxels carry an RGB colour. The
 richness in the references comes from three things and nothing else:

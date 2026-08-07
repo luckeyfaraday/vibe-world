@@ -55,20 +55,20 @@ purpose-built data layout; a generic ECS costs more than it returns here.
 
 | Quantity | Value | Reasoning |
 |---|---|---|
-| **Voxel size** | **0.25 m — four per metre** | Matches the references. See `ART-DIRECTION.md §0`; this is the defining property of the look |
-| Sub-chunk | 32 × 32 × 32 voxels | 8 m of world per chunk edge; remesh stays ~1–3 ms in a worker |
-| World height | 1024 voxels = 256 m | 32 sub-chunks per column |
-| Sea level | y = 256 voxels (64 m) | |
-| World extent (Alpha) | 4096 voxels = 1024 m | Finite. Ships as a bounded test world |
-| World extent (target) | 32768 voxels = 8192 m | "Huge but finite" |
+| **Voxel size** | **0.125 m — eight per metre** | Matches the references. See `ART-DIRECTION.md §0`; this is the defining property of the look |
+| Sub-chunk | 32 × 32 × 32 voxels | 4 m of world per chunk edge; remesh stays ~1–3 ms in a worker |
+| World height | 2048 voxels = 256 m | 64 sub-chunks per column |
+| Sea level | y = 512 voxels (64 m) | |
+| World extent (Alpha) | 8192 voxels = 1024 m | Finite. Ships as a bounded test world |
+| World extent (target) | 65536 voxels = 8192 m | "Huge but finite" |
 | Boundary | Ocean shelf → sheer unclimbable cliff | Natural, not an invisible wall |
 
 **All lengths in code are voxels, not metres.** `VOXEL_SIZE` converts once, at
-the render transform. Sixty-four times more voxels per cubic metre than a
+the render transform. Five hundred times more voxels per cubic metre than a
 1 m-block engine is the whole point — it is what makes an eroded dirt bank and a
 3D grass blade possible — so meshing, LOD and culling budgets are sized for it.
 
-Columns addressed `(cx, cz)`; sub-chunks `(cx, cy, cz)` with `cy ∈ [0,8)`.
+Columns addressed `(cx, cz)`; sub-chunks `(cx, cy, cz)` with `cy ∈ [0,64)`.
 
 ### Storage
 
@@ -148,8 +148,11 @@ calls in a browser is not.
 
 - **Ring streaming** around the player, priority queue by distance, with a hard
   budget of N geometry uploads per frame. Hitch-free beats fast-loading
-- **2 LOD levels** in Alpha: full detail near, 2× downsampled beyond, dissolved
-  into fog. More levels later if profiling asks for them
+- **LOD is mandatory, not an optimisation.** At eight voxels per metre a
+  sub-chunk covers only 4 m, so a 128 m view is ~3 200 columns. Full-detail
+  storage for all of them does not fit in memory and full-detail meshes do not
+  fit in the frame budget. Minimum three levels: full detail to ~32 m, 2×
+  downsampled to ~64 m, 4× beyond, all dissolved into fog
 - **Frustum culling** per sub-chunk via bounding spheres
 - **Occlusion** connectivity-based cave culling: each sub-chunk precomputes which
   of its 6 faces are mutually reachable through air. Underground this culls the
@@ -158,7 +161,15 @@ calls in a browser is not.
   references demand aggressive ground-cover density; instancing is the only way
 - **Pooled entities** — no allocation in the hot loop
 
-Target: **60 fps at 1080p, 12-chunk radius, mid-range GPU.**
+Target: **60 fps at 1080p, ~128 m view distance, mid-range GPU, under 1 GB of
+JS heap.** State the view distance in metres, never in chunks — chunk counts
+stopped being meaningful when the voxel scale changed.
+
+**The central engineering problem of this project** is holding that budget at
+eight voxels per metre. Sparse storage, uniform-chunk collapse, LOD and
+distance-based eviction are all load-bearing; a design that keeps dense arrays
+for every resident chunk will exhaust memory long before it runs out of frame
+time.
 
 ---
 
