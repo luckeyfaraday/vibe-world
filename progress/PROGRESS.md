@@ -8,6 +8,23 @@ what was claimed.
 
 ---
 
+## 2026-08-07 04:10 · master is intentionally red
+
+`658bdb7` merged the M4 integration (worldgen now wired into `main.ts` — Qwen
+standing in for rate-limited Sol, reviewed 8/10) on top of the voxel-scale
+change. **13 of 109 tests now fail**, all from that rescale:
+
+```
+tests/worldgen/worldgen.test.ts   expected 4096 to be 1024   (WORLD_EXTENT)
+tests/render/chunk-streamer-errors.test.ts
+```
+
+The worldgen and streamer were written against 1 m blocks and a 1024-unit world.
+Rescaling them to 0.25 m voxels is the first task of the micro-voxel rework, not
+a regression to hunt separately. `tsc` and the sim boundary check are clean.
+
+---
+
 ## 2026-08-07 · Art direction corrected — micro-voxels
 
 **Status: the world is being rebuilt against a corrected spec.**
