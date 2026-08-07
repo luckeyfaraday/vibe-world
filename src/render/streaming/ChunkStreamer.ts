@@ -30,6 +30,12 @@ export interface ChunkStreamerOptions {
    */
   readonly verticalRadius?: number;
   readonly loadsPerFrame?: number;
+  /**
+   * Ceiling on loads in flight at once. Defaults to 32 — roughly a few chunks
+   * of work per generator worker, enough to keep them busy without letting the
+   * streamer's queue migrate into the loader where it cannot be cancelled.
+   */
+  readonly maxConcurrentLoads?: number;
   readonly meshesPerFrame?: number;
   readonly uploadsPerFrame?: number;
   readonly uploadBudgetMs?: number;
@@ -81,6 +87,7 @@ export class ChunkStreamer {
   private readonly radius: number;
   private readonly verticalRadius: number;
   private readonly loadsPerFrame: number;
+  private readonly maxConcurrentLoads: number;
   private readonly meshesPerFrame: number;
   private readonly uploadsPerFrame: number;
   private readonly uploadBudgetMs: number;
@@ -117,6 +124,7 @@ export class ChunkStreamer {
     this.radius = options.radius ?? 12;
     this.verticalRadius = options.verticalRadius ?? this.radius;
     this.loadsPerFrame = options.loadsPerFrame ?? 2;
+    this.maxConcurrentLoads = options.maxConcurrentLoads ?? 32;
     this.meshesPerFrame = options.meshesPerFrame ?? 1;
     this.uploadsPerFrame = options.uploadsPerFrame ?? 2;
     this.uploadBudgetMs = options.uploadBudgetMs ?? 4;
@@ -259,7 +267,16 @@ export class ChunkStreamer {
   private startLoads(): void {
     const deferred: LoadRequest[] = [];
     let started = 0;
-    while (started < this.loadsPerFrame) {
+    // `loadsPerFrame` caps the issue *rate*, which alone lets in-flight work
+    // grow without bound: the generator produces a few hundred chunks a second
+    // and this happily hands it thousands. They pile up inside the loader,
+    // where the streamer can no longer reprioritise or cancel them, so a moving
+    // camera starves — every request that finally lands is for a ring the
+    // player already left. Holding the backlog in `loadQueue` instead keeps it
+    // sorted by distance and droppable on the next rebuild.
+    const capacity = Math.max(0, this.maxConcurrentLoads - this.loading.size);
+    const budget = Math.min(this.loadsPerFrame, capacity);
+    while (started < budget) {
       const request = this.loadQueue.shift();
       if (!request) break;
       const key = chunkKey(request.position.cx, request.position.cy, request.position.cz);

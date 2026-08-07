@@ -108,6 +108,11 @@ async function main() {
     if (st && st.loaded >= st.desired && st.queuedLoads === 0 && st.queuedMeshes === 0
       && st.queuedUploads === 0 && st.loading === 0 && st.activeMeshes === 0) { mark("converged"); break; }
   }
+  const trace = await sp("Runtime.evaluate", {
+    expression: "window.__VOXEL_TRACE__ ? { frames: window.__VOXEL_TRACE__.frames, min: window.__VOXEL_TRACE__.min, median: window.__VOXEL_TRACE__.median, p95: window.__VOXEL_TRACE__.p95, maxLoadedChunks: window.__VOXEL_TRACE__.maxLoadedChunks } : null",
+    returnByValue: true,
+  });
+  if (trace.result?.value) mark(`trace ${JSON.stringify(trace.result.value)}`);
   const shot = await sp("Page.captureScreenshot", { format: "png", fromSurface: true });
   writeFileSync(`${OUT}/${NAME}.png`, Buffer.from(shot.data, "base64"));
   mark(`wrote ${OUT}/${NAME}.png`);

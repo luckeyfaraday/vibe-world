@@ -266,3 +266,50 @@ describe("ChunkStreamer loading lifecycle", () => {
     streamer.dispose();
   });
 });
+
+describe("ChunkStreamer load concurrency", () => {
+  it("never exceeds maxConcurrentLoads however large the ring is", async () => {
+    const world = new VoxelWorld(101);
+    const resolvers: Array<() => void> = [];
+    const loader: ChunkLoader = {
+      load: () => new Promise<PaletteSubChunk>((resolve) => {
+        resolvers.push(() => resolve(new PaletteSubChunk()));
+      }),
+    };
+    const maxConcurrentLoads = 6;
+    const streamer = new ChunkStreamer(world, DEFAULT_BLOCKS, new THREE.Scene(), materials, workers, loader, {
+      radius: 4,
+      // Deliberately far above the cap: the point is that the cap, not the
+      // per-frame budget, is what bounds work in flight. Without it the queue
+      // migrates into the loader where the streamer can no longer cancel or
+      // reprioritise it, and a moving camera starves.
+      loadsPerFrame: 1_000,
+      maxConcurrentLoads,
+      meshesPerFrame: 0,
+      uploadsPerFrame: 0,
+    });
+
+    camera.position.set(16, 70, 16);
+    let peak = 0;
+    for (let frame = 0; frame < 10; frame += 1) {
+      streamer.update(camera);
+      await settle();
+      peak = Math.max(peak, streamer.loadingCount);
+      expect(streamer.loadingCount).toBeLessThanOrEqual(maxConcurrentLoads);
+    }
+    expect(peak).toBe(maxConcurrentLoads);
+    // The backlog stayed in the streamer rather than being handed to the loader.
+    expect(streamer.queuedLoads).toBeGreaterThan(0);
+    expect(resolvers.length).toBe(maxConcurrentLoads);
+
+    // Draining in-flight work lets the next batch start, so it is a cap and not
+    // a one-shot ceiling that wedges the pipeline.
+    for (const resolve of resolvers.splice(0)) resolve();
+    await settle();
+    streamer.update(camera);
+    await settle();
+    expect(streamer.loadingCount).toBeGreaterThan(0);
+    expect(streamer.loadingCount).toBeLessThanOrEqual(maxConcurrentLoads);
+    streamer.dispose();
+  });
+});

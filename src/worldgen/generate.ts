@@ -1,6 +1,7 @@
 import { CHUNK_SIZE, COLUMN_HEIGHT, SEA_LEVEL, WORLD_EXTENT } from "../sim/world/constants";
 import { blockIndex, PaletteSubChunk } from "../sim/world/palette";
 import { CAVE_PASS_CODE, createCaveSampler } from "./caves";
+import { SURFACE_EROSION } from "./constants";
 import { WORLDGEN_BLOCK_ID } from "./blocks";
 import { alphaRegionGraph } from "./regions";
 import { hash32 } from "./random";
@@ -38,6 +39,14 @@ export function generate(seed: number, cx: number, cy: number, cz: number): Pale
   const protectedBlocks = new Uint8Array(CHUNK_SIZE ** 3);
   const surfaces = new Int16Array(CHUNK_SIZE * CHUNK_SIZE);
   const cliffColumns = new Uint8Array(CHUNK_SIZE * CHUNK_SIZE);
+  /**
+   * The surface as actually built, per column. Distinct from `surfaces`, which
+   * stays smooth for the cave and structure contracts: skylight has to follow
+   * the real top face, or every column the erosion pushed *down* falls below
+   * the smooth height, keeps ambient-only light, and renders as a dark blotch
+   * the exact shape of the erosion noise.
+   */
+  const litSurfaces = new Int16Array(CHUNK_SIZE * CHUNK_SIZE);
   const worldMinY = cy * CHUNK_SIZE;
   const worldMinX = cx * CHUNK_SIZE;
   const worldMinZ = cz * CHUNK_SIZE;
@@ -87,6 +96,7 @@ export function generate(seed: number, cx: number, cy: number, cz: number): Pale
       const filledHeight = onStructurePad(worldX, worldZ)
         ? terrain.height
         : terrain.height + surfaceErosionAt(normalizedSeed, worldX, worldZ, terrain);
+      litSurfaces[columnIndex] = filledHeight;
       for (let y = 0; y < CHUNK_SIZE; y += 1) {
         const worldY = worldMinY + y;
         let block = AIR;
@@ -104,7 +114,7 @@ export function generate(seed: number, cx: number, cy: number, cz: number): Pale
           chunk.set(x, y, z, block);
           // Direct-sky faces receive the sun channel. Deeper faces deliberately
           // retain ambient-only light so cliff shelves and overhangs read in AO.
-          if (worldY >= terrain.height - 1 || (block === WATER && worldY === SEA_LEVEL)) {
+          if (worldY >= filledHeight - 1 || (block === WATER && worldY === SEA_LEVEL)) {
             chunk.setLight(x, y, z, 0xf000);
           }
         }
@@ -142,8 +152,16 @@ export function generate(seed: number, cx: number, cy: number, cz: number): Pale
   for (let y = 0; y < CHUNK_SIZE; y += 1) {
     for (let z = 0; z < CHUNK_SIZE; z += 1) {
       for (let x = 0; x < CHUNK_SIZE; x += 1) {
-        const surface = surfaces[x + z * CHUNK_SIZE] ?? 0;
-        if (worldMinY + y >= surface - 1 && chunk.get(x, y, z) !== AIR) chunk.setLight(x, y, z, 0xf000);
+        const surface = litSurfaces[x + z * CHUNK_SIZE] ?? 0;
+        // Down to the depth erosion can expose, not just the top face. Adjacent
+        // columns differ by up to 2 * SURFACE_EROSION, so a step's vertical face
+        // is made of voxels that far below its own column's surface; lighting
+        // only the top leaves every step side on ambient alone, which reads as a
+        // black box punched into the ground. Voxels this marks that turn out to
+        // be buried are invisible anyway.
+        if (worldMinY + y >= surface - (2 * SURFACE_EROSION + 1) && chunk.get(x, y, z) !== AIR) {
+          chunk.setLight(x, y, z, 0xf000);
+        }
       }
     }
   }

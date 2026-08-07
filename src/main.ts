@@ -54,7 +54,7 @@ const STREAM_VERTICAL_RADIUS = queryNumber("verticalRadius", 4);
  * Fog has to close before the streaming radius does, or the world visibly ends
  * at a hard edge. Tuned so exp2 fog is ~95% opaque at the radius.
  */
-const FOG_DENSITY = 0.0045;
+const FOG_DENSITY = 0.0022;
 const SKY_COLOR = new THREE.Color(0x92b8d8);
 
 const boot = document.querySelector<HTMLElement>("#boot");
@@ -120,10 +120,14 @@ const { texture, manifest } = await loadBlockTextureArray(
 });
 const world = new VoxelWorld(WORLD_SEED, WORLDGEN_BLOCKS);
 const materials = new BlockMaterialSet(texture);
+// Ambient is the sky, and in the references the sky is doing most of the work:
+// no face there reads as black, and vertical surfaces stay clearly coloured.
+// A dim ambient plus a strong sun gives the opposite — every side face collapses
+// to near-black and the eroded ground looks punched full of holes.
 materials.setSun(
   new THREE.Vector3(0.45, 0.85, 0.3).normalize(),
-  new THREE.Color(0xffe4b0),
-  new THREE.Color(0x566b83),
+  new THREE.Color(0xffe9c4),
+  new THREE.Color(0x9db4cc),
 );
 // The second density is the denser blend the cutout groups use; keep the ratio
 // the art direction was tuned at rather than restating both numbers.
