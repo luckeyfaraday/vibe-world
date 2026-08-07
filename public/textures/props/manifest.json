@@ -1,0 +1,155 @@
+{
+  "version": 1,
+  "size": 32,
+  "layerCount": 14,
+  "sheet": {
+    "file": "_sheet.png",
+    "cell": 96,
+    "tile": 3,
+    "gap": 1,
+    "columns": 8,
+    "order": "layer index ascending"
+  },
+  "layers": [
+    {
+      "index": 0,
+      "name": "tall_grass",
+      "file": "tall_grass.png",
+      "size": [
+        32,
+        32
+      ],
+      "group": "vegetation"
+    },
+    {
+      "index": 1,
+      "name": "fern",
+      "file": "fern.png",
+      "size": [
+        32,
+        32
+      ],
+      "group": "vegetation"
+    },
+    {
+      "index": 2,
+      "name": "flower_red",
+      "file": "flower_red.png",
+      "size": [
+        32,
+        32
+      ],
+      "group": "vegetation"
+    },
+    {
+      "index": 3,
+      "name": "flower_coral",
+      "file": "flower_coral.png",
+      "size": [
+        32,
+        32
+      ],
+      "group": "vegetation"
+    },
+    {
+      "index": 4,
+      "name": "flower_yellow",
+      "file": "flower_yellow.png",
+      "size": [
+        32,
+        32
+      ],
+      "group": "vegetation"
+    },
+    {
+      "index": 5,
+      "name": "flower_purple",
+      "file": "flower_purple.png",
+      "size": [
+        32,
+        32
+      ],
+      "group": "vegetation"
+    },
+    {
+      "index": 6,
+      "name": "mushroom_red",
+      "file": "mushroom_red.png",
+      "size": [
+        32,
+        32
+      ],
+      "group": "vegetation"
+    },
+    {
+      "index": 7,
+      "name": "mushroom_pale",
+      "file": "mushroom_pale.png",
+      "size": [
+        32,
+        32
+      ],
+      "group": "vegetation"
+    },
+    {
+      "index": 8,
+      "name": "vine",
+      "file": "vine.png",
+      "size": [
+        32,
+        32
+      ],
+      "group": "vegetation"
+    },
+    {
+      "index": 9,
+      "name": "lantern",
+      "file": "lantern.png",
+      "size": [
+        32,
+        32
+      ],
+      "group": "prop"
+    },
+    {
+      "index": 10,
+      "name": "railing",
+      "file": "railing.png",
+      "size": [
+        32,
+        32
+      ],
+      "group": "prop"
+    },
+    {
+      "index": 11,
+      "name": "crate",
+      "file": "crate.png",
+      "size": [
+        32,
+        32
+      ],
+      "group": "prop"
+    },
+    {
+      "index": 12,
+      "name": "barrel",
+      "file": "barrel.png",
+      "size": [
+        32,
+        32
+      ],
+      "group": "prop"
+    },
+    {
+      "index": 13,
+      "name": "planter",
+      "file": "planter.png",
+      "size": [
+        32,
+        32
+      ],
+      "group": "prop"
+    }
+  ]
+}

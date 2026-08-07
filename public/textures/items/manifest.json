@@ -1,0 +1,284 @@
+{
+  "version": 1,
+  "size": 32,
+  "layerCount": 26,
+  "sheet": {
+    "file": "_sheet.png",
+    "cell": 96,
+    "tile": 3,
+    "gap": 1,
+    "columns": 8,
+    "order": "layer index ascending"
+  },
+  "layers": [
+    {
+      "index": 0,
+      "name": "wood_pickaxe",
+      "file": "wood_pickaxe.png",
+      "size": [
+        32,
+        32
+      ],
+      "group": "tool"
+    },
+    {
+      "index": 1,
+      "name": "wood_axe",
+      "file": "wood_axe.png",
+      "size": [
+        32,
+        32
+      ],
+      "group": "tool"
+    },
+    {
+      "index": 2,
+      "name": "wood_shovel",
+      "file": "wood_shovel.png",
+      "size": [
+        32,
+        32
+      ],
+      "group": "tool"
+    },
+    {
+      "index": 3,
+      "name": "wood_sword",
+      "file": "wood_sword.png",
+      "size": [
+        32,
+        32
+      ],
+      "group": "tool"
+    },
+    {
+      "index": 4,
+      "name": "stone_pickaxe",
+      "file": "stone_pickaxe.png",
+      "size": [
+        32,
+        32
+      ],
+      "group": "tool"
+    },
+    {
+      "index": 5,
+      "name": "stone_axe",
+      "file": "stone_axe.png",
+      "size": [
+        32,
+        32
+      ],
+      "group": "tool"
+    },
+    {
+      "index": 6,
+      "name": "stone_shovel",
+      "file": "stone_shovel.png",
+      "size": [
+        32,
+        32
+      ],
+      "group": "tool"
+    },
+    {
+      "index": 7,
+      "name": "stone_sword",
+      "file": "stone_sword.png",
+      "size": [
+        32,
+        32
+      ],
+      "group": "tool"
+    },
+    {
+      "index": 8,
+      "name": "iron_pickaxe",
+      "file": "iron_pickaxe.png",
+      "size": [
+        32,
+        32
+      ],
+      "group": "tool"
+    },
+    {
+      "index": 9,
+      "name": "iron_axe",
+      "file": "iron_axe.png",
+      "size": [
+        32,
+        32
+      ],
+      "group": "tool"
+    },
+    {
+      "index": 10,
+      "name": "iron_shovel",
+      "file": "iron_shovel.png",
+      "size": [
+        32,
+        32
+      ],
+      "group": "tool"
+    },
+    {
+      "index": 11,
+      "name": "iron_sword",
+      "file": "iron_sword.png",
+      "size": [
+        32,
+        32
+      ],
+      "group": "tool"
+    },
+    {
+      "index": 12,
+      "name": "torch",
+      "file": "torch.png",
+      "size": [
+        32,
+        32
+      ],
+      "group": "block"
+    },
+    {
+      "index": 13,
+      "name": "plank",
+      "file": "plank.png",
+      "size": [
+        32,
+        32
+      ],
+      "group": "block"
+    },
+    {
+      "index": 14,
+      "name": "stick",
+      "file": "stick.png",
+      "size": [
+        32,
+        32
+      ],
+      "group": "material"
+    },
+    {
+      "index": 15,
+      "name": "coal",
+      "file": "coal.png",
+      "size": [
+        32,
+        32
+      ],
+      "group": "material"
+    },
+    {
+      "index": 16,
+      "name": "iron_ingot",
+      "file": "iron_ingot.png",
+      "size": [
+        32,
+        32
+      ],
+      "group": "material"
+    },
+    {
+      "index": 17,
+      "name": "apple",
+      "file": "apple.png",
+      "size": [
+        32,
+        32
+      ],
+      "group": "food"
+    },
+    {
+      "index": 18,
+      "name": "berries",
+      "file": "berries.png",
+      "size": [
+        32,
+        32
+      ],
+      "group": "food"
+    },
+    {
+      "index": 19,
+      "name": "bread",
+      "file": "bread.png",
+      "size": [
+        32,
+        32
+      ],
+      "group": "food"
+    },
+    {
+      "index": 20,
+      "name": "helmet_leather",
+      "file": "helmet_leather.png",
+      "size": [
+        32,
+        32
+      ],
+      "group": "equipment"
+    },
+    {
+      "index": 21,
+      "name": "chest_leather",
+      "file": "chest_leather.png",
+      "size": [
+        32,
+        32
+      ],
+      "group": "equipment"
+    },
+    {
+      "index": 22,
+      "name": "legs_leather",
+      "file": "legs_leather.png",
+      "size": [
+        32,
+        32
+      ],
+      "group": "equipment"
+    },
+    {
+      "index": 23,
+      "name": "boots_leather",
+      "file": "boots_leather.png",
+      "size": [
+        32,
+        32
+      ],
+      "group": "equipment"
+    },
+    {
+      "index": 24,
+      "name": "shield_wood",
+      "file": "shield_wood.png",
+      "size": [
+        32,
+        32
+      ],
+      "group": "equipment"
+    },
+    {
+      "index": 25,
+      "name": "ring_luck",
+      "file": "ring_luck.png",
+      "size": [
+        32,
+        32
+      ],
+      "group": "equipment"
+    }
+  ],
+  "equipmentSlots": {
+    "head": "helmet_leather",
+    "chest": "chest_leather",
+    "legs": "legs_leather",
+    "feet": "boots_leather",
+    "mainHand": "iron_sword",
+    "offHand": "shield_wood",
+    "accessory": "ring_luck"
+  }
+}
