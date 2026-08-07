@@ -97,8 +97,19 @@ export function sampleTerrain(seed: number, x: number, z: number, graph = alphaR
   if (edgeCliff) {
     continuousHeight = WORLD_HEIGHT - 1;
   } else if (edgeDistance < OCEAN_SHELF_WIDTH) {
+    // The ramp already meets SHORE_HEIGHT at the shelf's inner edge, exactly
+    // where the coast branch starts from SHORE_HEIGHT — but the noise does not
+    // vanish there, so it lands as a hard step the full width of its amplitude.
+    // Taper it to zero at the shore and the two branches join continuously.
+    //
+    // This was invisible at one-metre blocks: the amplitude is 1.5 m, which was
+    // 1.5 units and slipped under MAX_NATURAL_TERRAIN_STEP. At eight voxels per
+    // metre the same 1.5 m is 12 units, and the seam breaks the invariant.
     const shelfNoise = valueNoise2(seed ^ 0x61c88647, metres(worldX) / 32, metres(worldZ) / 32) * voxels(1.5);
-    continuousHeight = SHELF_FLOOR + edgeDistance * ((SHORE_HEIGHT - SHELF_FLOOR) / OCEAN_SHELF_WIDTH) + shelfNoise;
+    const shoreTaper = 1 - edgeDistance / OCEAN_SHELF_WIDTH;
+    continuousHeight = SHELF_FLOOR
+      + edgeDistance * ((SHORE_HEIGHT - SHELF_FLOOR) / OCEAN_SHELF_WIDTH)
+      + shelfNoise * shoreTaper;
   } else {
     const inland = inlandHeight(seed, worldX, worldZ, graph);
     const coastAmount = smoothstep(OCEAN_SHELF_WIDTH, COAST_BLEND_END, edgeDistance);

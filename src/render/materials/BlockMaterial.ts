@@ -164,9 +164,21 @@ export async function loadBlockTextureArray(
   };
 }
 
+/**
+ * The generated texture set is superseded by flat per-voxel colour
+ * (docs/ART-DIRECTION.md §0) and is kept as a palette reference, so no new
+ * textures are authored for blocks added after it. The vegetation blocks the
+ * micro-voxel rework introduced borrow the leaf entry — like
+ * `forest_ground_cover` already did — which keeps them in the same cutout
+ * render group and keeps this loader's no-silent-fallback validation honest.
+ */
 const TEXTURE_ALIASES: Readonly<Record<string, string>> = Object.freeze({
   plains_grass: "grass",
   forest_ground_cover: "oak_leaves",
+  grass_blade: "oak_leaves",
+  flower_violet: "oak_leaves",
+  flower_red: "oak_leaves",
+  flower_orange: "oak_leaves",
 });
 
 function faceLayer(

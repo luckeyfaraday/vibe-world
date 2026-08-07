@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { build } from "vite";
 import { Worker as IsolatedWorker } from "node:worker_threads";
-import { CHUNK_SIZE, SEA_LEVEL, WORLD_EXTENT, WORLD_HEIGHT } from "../../src/sim/world/constants";
+import { CHUNK_SIZE, SEA_LEVEL, VOXELS_PER_METRE, WORLD_EXTENT, WORLD_HEIGHT } from "../../src/sim/world/constants";
 import { blockIndex } from "../../src/sim/world/palette";
 import {
   MAX_NATURAL_TERRAIN_STEP,
@@ -75,12 +75,39 @@ function generatedBlock(seed: number, x: number, y: number, z: number): number {
   return chunk.get(x % CHUNK_SIZE, y % CHUNK_SIZE, z % CHUNK_SIZE);
 }
 
+/** Chunks per axis and the sub-chunk the surface sits in, at the current scale. */
+const CHUNKS_PER_AXIS = WORLD_EXTENT / CHUNK_SIZE;
+const SURFACE_CY = Math.floor(SEA_LEVEL / CHUNK_SIZE);
+
+/**
+ * Sample windows below are authored in metres. They were written when a voxel
+ * was a metre, so the bare numbers survived the rescale as windows an eighth of
+ * their intended size — smaller than a single cave passage, which is why they
+ * found nothing but solid rock.
+ */
+const m = (metres: number): number => Math.round(metres * VOXELS_PER_METRE);
+
+/** Half a metre: fine enough to land inside a ~5 m passage, coarse enough to stay quick. */
+const PROBE_STEP = m(0.5);
+
+/** Sub-chunks spanning the cave band, from CAVE_FLOOR up to CAVE_CEILING. */
+const CAVE_BAND_FIRST_CY = Math.floor(m(5) / CHUNK_SIZE);
+const CAVE_BAND_LAST_CY = Math.floor(m(58) / CHUNK_SIZE);
+
+/** Columns the cave-volume measurement generates, spread across the map. */
+const VOLUME_COLUMNS = [[20, 20], [66, 190], [128, 128], [190, 66], [232, 232]] as const;
+
 describe("seeded finite world generation", () => {
   it("is a byte-deterministic pure function across independent many-chunk runs", async () => {
+    // Sampled chunks must straddle the band the seed actually varies: caves and
+    // the surface. Everything below the cave floor is undifferentiated stone,
+    // so a lattice that only reaches it hashes the same for every seed and the
+    // test passes without testing anything.
     const coordinates = [
-      [0, 0, 0], [0, 7, 0], [1, 1, 1], [4, 0, 4],
-      [4, 1, 4], [4, 2, 4], [8, 1, 9], [12, 2, 11],
-      [16, 0, 16], [20, 1, 18], [25, 2, 25], [31, 7, 31],
+      [0, SURFACE_CY, 0], [0, 2, 0], [8, SURFACE_CY, 8], [32, 6, 32],
+      [32, SURFACE_CY, 32], [32, SURFACE_CY + 1, 32], [64, 10, 72], [96, SURFACE_CY, 88],
+      [128, 2, 128], [160, SURFACE_CY, 144], [200, 12, 200],
+      [CHUNKS_PER_AXIS - 1, SURFACE_CY, CHUNKS_PER_AXIS - 1],
     ] as const;
     const first = hashChunks(0x5eed1234, coordinates);
     const second = hashChunks(0x5eed1234, coordinates);
@@ -102,9 +129,9 @@ describe("seeded finite world generation", () => {
     expect(isolatedFirst).toMatch(/^WORLDGEN_HASH=[0-9a-f]{8}$/);
     expect(isolatedSecond).toBe(isolatedFirst);
 
-    const mutated = generate(7, 4, 1, 4);
+    const mutated = generate(7, 4, SURFACE_CY, 4);
     mutated.set(0, 0, 0, 4);
-    expect(generate(7, 4, 1, 4).get(0, 0, 0)).not.toBe(4);
+    expect(generate(7, 4, SURFACE_CY, 4).get(0, 0, 0)).not.toBe(4);
 
     const beforeMutationAttempt = hashChunks(7, coordinates);
     expect(Object.isFrozen(BIOME_TERRAIN.forest)).toBe(true);
@@ -123,7 +150,7 @@ describe("seeded finite world generation", () => {
     const first = createRegionGraph(91);
     const second = createRegionGraph(91);
     expect(first).toEqual(second);
-    expect(first.extent).toBe(1024);
+    expect(first.extent).toBe(WORLD_EXTENT);
     expect(first.regions.length).toBeGreaterThan(20);
     const biomes = new Set(first.regions.map((region) => region.biome));
     expect(biomes).toEqual(new Set(["coast", "forest", "plains"]));
@@ -168,8 +195,13 @@ describe("seeded finite world generation", () => {
     const seed = 0xabad1dea;
     const graph = createRegionGraph(seed);
     const steps: number[] = [];
-    for (let z = 112; z < WORLD_EXTENT - 112; z += 8) {
-      for (let x = 112; x < WORLD_EXTENT - 113; x += 1) {
+    // Scan lines are spaced in metres; the walk *along* each line must stay at
+    // one voxel, since a biome border is only detectable between neighbours.
+    // The inset skips the coast blend, which is a deliberate slope, not a seam.
+    const inset = m(112);
+    const lineSpacing = m(16);
+    for (let z = inset; z < WORLD_EXTENT - inset; z += lineSpacing) {
+      for (let x = inset; x < WORLD_EXTENT - inset - 1; x += 1) {
         if (regionAt(graph, x, z).biome === regionAt(graph, x + 1, z).biome) continue;
         const left = sampleTerrain(seed, x, z, graph);
         const right = sampleTerrain(seed, x + 1, z, graph);
@@ -177,8 +209,8 @@ describe("seeded finite world generation", () => {
         expect(biomeWeightsAt(graph, x, z).length + biomeWeightsAt(graph, x + 1, z).length).toBeGreaterThan(2);
       }
     }
-    for (let x = 112; x < WORLD_EXTENT - 112; x += 8) {
-      for (let z = 112; z < WORLD_EXTENT - 113; z += 1) {
+    for (let x = inset; x < WORLD_EXTENT - inset; x += lineSpacing) {
+      for (let z = inset; z < WORLD_EXTENT - inset - 1; z += 1) {
         if (regionAt(graph, x, z).biome === regionAt(graph, x, z + 1).biome) continue;
         const near = sampleTerrain(seed, x, z, graph);
         const far = sampleTerrain(seed, x, z + 1, graph);
@@ -189,8 +221,11 @@ describe("seeded finite world generation", () => {
     expect(Math.max(...steps)).toBeLessThanOrEqual(MAX_NATURAL_TERRAIN_STEP);
 
     let largestChunkSeamStep = 0;
+    // Every sub-chunk seam is still visited; only the walk along each seam is
+    // sampled per metre rather than per voxel, which keeps this at the same
+    // ~10^6 probes it ran at before the world grew eight times wider.
     for (let seam = CHUNK_SIZE; seam < WORLD_EXTENT; seam += CHUNK_SIZE) {
-      for (let offset = 0; offset < WORLD_EXTENT; offset += 1) {
+      for (let offset = 0; offset < WORLD_EXTENT; offset += m(1)) {
         largestChunkSeamStep = Math.max(
           largestChunkSeamStep,
           Math.abs(terrainHeight(seed, seam - 1, offset, graph) - terrainHeight(seed, seam, offset, graph)),
@@ -199,16 +234,18 @@ describe("seeded finite world generation", () => {
       }
     }
     expect(largestChunkSeamStep).toBeLessThanOrEqual(MAX_NATURAL_TERRAIN_STEP);
-  }, 30_000);
+  }, 120_000);
 
   it("forms a coast and ocean shelf ending in a physical full-height cliff", () => {
     const seed = 73;
     const shelf = sampleTerrain(seed, 32, 512);
     expect(shelf.oceanShelf).toBe(true);
     expect(shelf.height).toBeLessThan(SEA_LEVEL);
-    const shelfChunk = generate(seed, 1, 1, 16);
-    expect(shelfChunk.get(0, shelf.height - CHUNK_SIZE, 0)).toBe(1);
-    expect(shelfChunk.get(0, SEA_LEVEL - 1 - CHUNK_SIZE, 0)).toBe(5);
+    // Sea floor and the water above it are far enough apart at eight voxels per
+    // metre that they no longer share a sub-chunk, so address them by world
+    // coordinate rather than by a hand-picked chunk and a local offset.
+    expect(generatedBlock(seed, 32, shelf.height, 512)).toBe(1);
+    expect(generatedBlock(seed, 32, SEA_LEVEL - 1, 512)).toBe(5);
 
     for (let offset = 0; offset < WORLD_EXTENT; offset += 1) {
       for (const [x, z] of [[0, offset], [1, offset], [WORLD_EXTENT - 2, offset], [WORLD_EXTENT - 1, offset],
@@ -221,15 +258,16 @@ describe("seeded finite world generation", () => {
     for (let chunkOffset = 0; chunkOffset < WORLD_EXTENT / CHUNK_SIZE; chunkOffset += 1) {
       const cy = chunkOffset % (WORLD_HEIGHT / CHUNK_SIZE);
       const localOffset = (chunkOffset * 13) % CHUNK_SIZE;
-      for (const [cx, cz, lx, lz] of [[0, chunkOffset, 0, localOffset], [31, chunkOffset, 31, localOffset],
-        [chunkOffset, 0, localOffset, 0], [chunkOffset, 31, localOffset, 31]] as const) {
+      const last = CHUNKS_PER_AXIS - 1;
+      for (const [cx, cz, lx, lz] of [[0, chunkOffset, 0, localOffset], [last, chunkOffset, 31, localOffset],
+        [chunkOffset, 0, localOffset, 0], [chunkOffset, last, localOffset, 31]] as const) {
         const cliff = generate(seed, cx, cy, cz);
         for (let y = 0; y < CHUNK_SIZE; y += 1) expect(cliff.get(lx, y, lz)).toBe(1);
       }
       expect(() => generate(seed, -1, cy, chunkOffset)).toThrow(RangeError);
-      expect(() => generate(seed, 32, cy, chunkOffset)).toThrow(RangeError);
+      expect(() => generate(seed, CHUNKS_PER_AXIS, cy, chunkOffset)).toThrow(RangeError);
       expect(() => generate(seed, chunkOffset, cy, -1)).toThrow(RangeError);
-      expect(() => generate(seed, chunkOffset, cy, 32)).toThrow(RangeError);
+      expect(() => generate(seed, chunkOffset, cy, CHUNKS_PER_AXIS)).toThrow(RangeError);
     }
   }, 30_000);
 
@@ -238,9 +276,9 @@ describe("seeded finite world generation", () => {
     const entrance = caveEntrances(seed)[0];
     expect(entrance).toBeDefined();
     const foundPasses = new Set<string>();
-    for (let y = entrance!.networkY - 10; y <= entrance!.surfaceY; y += 1) {
-      for (let z = entrance!.z - 12; z <= entrance!.z + 12; z += 1) {
-        for (let x = entrance!.x - 12; x <= entrance!.x + 12; x += 1) {
+    for (let y = entrance!.networkY - m(10); y <= entrance!.surfaceY; y += PROBE_STEP) {
+      for (let z = entrance!.z - m(12); z <= entrance!.z + m(12); z += PROBE_STEP) {
+        for (let x = entrance!.x - m(12); x <= entrance!.x + m(12); x += PROBE_STEP) {
           foundPasses.add(cavePassAt(seed, x, y, z, terrainHeight(seed, x, z)));
         }
       }
@@ -248,10 +286,13 @@ describe("seeded finite world generation", () => {
     expect([...foundPasses]).toEqual(expect.arrayContaining(["worm", "cavern", "entrance"]));
     expect(generatedBlock(seed, entrance!.x, entrance!.surfaceY, entrance!.z)).toBe(0);
 
-    const minX = entrance!.x - 8;
-    const maxX = entrance!.x + 8;
-    const minZ = entrance!.z - 8;
-    const maxZ = entrance!.z + 8;
+    // The flood fill needs voxel adjacency, so it cannot stride like the probe
+    // above. Eight metres either side is the width the shaft needs to reach the
+    // worm network it opens onto.
+    const minX = entrance!.x - m(8);
+    const maxX = entrance!.x + m(8);
+    const minZ = entrance!.z - m(8);
+    const maxZ = entrance!.z + m(8);
     const minY = entrance!.networkY;
     const maxY = entrance!.surfaceY;
     const air = new Set<string>();
@@ -286,7 +327,7 @@ describe("seeded finite world generation", () => {
     expect(reachedPasses.has("entrance")).toBe(true);
     expect(reachedPasses.has("worm")).toBe(true);
     expect(reachedPasses.has("cavern")).toBe(true);
-  });
+  }, 60_000);
 
   it("continues worm and cavern carving through the coastal shelf bands", () => {
     const seed = 24;
@@ -299,9 +340,11 @@ describe("seeded finite world generation", () => {
         carvedPoints.set(`${side}:${pass}`, [x, y, z]);
       }
     };
-    for (let along = 16; along < WORLD_EXTENT - 16; along += 8) {
-      for (let inset = 8; inset < 112; inset += 8) {
-        for (let y = 8; y <= 48; y += 4) {
+    // Insets sweep the shelf and coast blend bands, y sweeps the cave band.
+    // Striding in metres keeps the sample count what it was before the rescale.
+    for (let along = m(16); along < WORLD_EXTENT - m(16); along += m(8)) {
+      for (let inset = m(8); inset < m(112); inset += m(8)) {
+        for (let y = m(8); y <= m(48); y += m(4)) {
           record("west", inset, y, along);
           record("east", WORLD_EXTENT - 1 - inset, y, along);
           record("north", along, y, inset);
@@ -337,9 +380,22 @@ describe("seeded finite world generation", () => {
     const sampledRegionIds = new Set<number>();
     for (const seed of [24]) {
       const graph = createRegionGraph(seed);
-      for (let cz = 4; cz <= 28; cz += 6) {
-        for (let cx = 4; cx <= 28; cx += 6) {
+      // Five samples per axis spanning the whole map. A fixed step of 6 covered
+      // most of the old 32-chunk world; against 256 chunks it never leaves the
+      // first region cell, so every sample returned the same region id.
+      const latticeStep = Math.floor((CHUNKS_PER_AXIS - 8) / 4);
+      for (let cz = 4; cz <= CHUNKS_PER_AXIS - 4; cz += latticeStep) {
+        for (let cx = 4; cx <= CHUNKS_PER_AXIS - 4; cx += latticeStep) {
           sampledRegionIds.add(regionAt(graph, cx * CHUNK_SIZE + 16, cz * CHUNK_SIZE + 16).id);
+        }
+      }
+      // Region coverage above is a cheap point query, so it sweeps the whole
+      // map. Volume below generates chunks, so it takes fewer columns — but it
+      // must walk the cave band *contiguously*. Caves cluster in a narrow depth
+      // range, and a strided sample of sub-chunks steps straight over it and
+      // reports a near-empty world.
+      for (const [cx, cz] of VOLUME_COLUMNS) {
+        {
           let columnUnderground = 0;
           let columnCaveAir = 0;
           const surfaces = new Int16Array(CHUNK_SIZE * CHUNK_SIZE);
@@ -353,14 +409,14 @@ describe("seeded finite world generation", () => {
               );
             }
           }
-          for (const cy of [0, 1]) {
+          for (let cy = CAVE_BAND_FIRST_CY; cy <= CAVE_BAND_LAST_CY; cy += 1) {
             const blocks = generate(seed, cx, cy, cz).copyBlocks();
             for (let y = 0; y < CHUNK_SIZE; y += 1) {
               const worldY = cy * CHUNK_SIZE + y;
               for (let z = 0; z < CHUNK_SIZE; z += 1) {
                 for (let x = 0; x < CHUNK_SIZE; x += 1) {
                   const surface = surfaces[x + z * CHUNK_SIZE] ?? 0;
-                  if (worldY < 5 || worldY > surface - 4) continue;
+                  if (worldY < m(5) || worldY > surface - m(4)) continue;
                   columnUnderground += 1;
                   if (blocks[blockIndex(x, y, z)] === 0) columnCaveAir += 1;
                 }

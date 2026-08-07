@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CHUNK_SIZE, WORLD_EXTENT } from "../../src/sim/world/constants";
+import { CHUNK_SIZE, COLUMN_HEIGHT, WORLD_EXTENT } from "../../src/sim/world/constants";
 import { PaletteSubChunk } from "../../src/sim/world/palette";
 import type { ChunkPos } from "../../src/sim/world/types";
 import { DEFAULT_BLOCKS } from "../../src/sim/world/registry";
@@ -62,8 +62,12 @@ describe("ChunkStreamer loading lifecycle", () => {
     }
 
     expect(loaded.length).toBeGreaterThan(0);
-    expect(loaded.every(({ cx, cz }) => cx >= 0 && cx < 32 && cz >= 0 && cz < 32)).toBe(true);
-    expect(maximumResident).toBeLessThanOrEqual(104);
+    const chunksPerAxis = WORLD_EXTENT / CHUNK_SIZE;
+    expect(loaded.every(({ cx, cz }) => cx >= 0 && cx < chunksPerAxis && cz >= 0 && cz < chunksPerAxis)).toBe(true);
+    // Thirteen columns fall inside radius 2, and the streamer resides a full
+    // vertical column each. Derived, not literal: COLUMN_HEIGHT moved 8 -> 64
+    // with the micro-voxel rescale and a hardcoded bound silently went stale.
+    expect(maximumResident).toBeLessThanOrEqual(13 * COLUMN_HEIGHT);
     expect(world.loadedChunkCount).toBe(0);
     expect(unloaded.length).toBe(loaded.length);
     streamer.dispose();
@@ -186,7 +190,9 @@ describe("ChunkStreamer loading lifecycle", () => {
       materials,
       recoveringWorkers,
       { load: () => new PaletteSubChunk() },
-      { radius: 0, loadsPerFrame: 8, meshesPerFrame: 16, uploadsPerFrame: 0 },
+      // Budgets must clear one whole column in a frame for this test to isolate
+      // the requeue: radius 0 still means COLUMN_HEIGHT sub-chunks, not one.
+      { radius: 0, loadsPerFrame: COLUMN_HEIGHT, meshesPerFrame: COLUMN_HEIGHT * 2, uploadsPerFrame: 0 },
     );
 
     camera.position.set(16, 70, 16);
@@ -194,11 +200,12 @@ describe("ChunkStreamer loading lifecycle", () => {
     await settle();
     streamer.update(camera);
     await settle();
-    expect(mesh).toHaveBeenCalledTimes(8);
+    expect(mesh).toHaveBeenCalledTimes(COLUMN_HEIGHT);
 
     streamer.update(camera);
     await settle();
-    expect(mesh).toHaveBeenCalledTimes(9);
+    // Exactly one extra call: the single rejected chunk, requeued and retried.
+    expect(mesh).toHaveBeenCalledTimes(COLUMN_HEIGHT + 1);
     streamer.dispose();
   });
 
