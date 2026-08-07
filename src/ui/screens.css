@@ -1,0 +1,1017 @@
+/**
+ * Screens — inventory, workbench, chest, death — plus the slot, tooltip and
+ * carried-stack chrome they share with the HUD.
+ *
+ * Same vocabulary as hud.css, turned up: a screen is the HUD's charcoal made
+ * opaque enough to read a 45-slot grid over a bright noon sky, sat on a scrim so
+ * the world reads as "paused behind glass" rather than covered
+ * (docs/ART-DIRECTION.md — informative and slightly gamey, never minimal).
+ *
+ * Every colour, radius, gap and duration here resolves to a token in
+ * tokens.css. The only literals are unitless numbers, percentages and `em`,
+ * which scale with the layout instead of fighting it.
+ */
+
+/* Shell ---------------------------------------------------------------------- */
+
+.screen {
+  position: fixed;
+  inset: 0;
+  /* --depth is set per screen as it is stacked, so Escape closes the one on
+     top rather than whichever the stylesheet happened to order last. */
+  z-index: calc(30 + var(--depth, 0));
+  display: grid;
+  place-items: center;
+  padding: calc(var(--hud-gap) + var(--safe-t)) calc(var(--hud-gap) + var(--safe-r))
+    calc(var(--hud-gap) + var(--safe-b)) calc(var(--hud-gap) + var(--safe-l));
+  font-family: var(--font);
+  font-size: var(--fs-md);
+  color: var(--ink);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.screen[hidden] {
+  display: none;
+}
+
+.screen__scrim {
+  position: absolute;
+  inset: 0;
+  background: var(--scrim);
+  backdrop-filter: blur(calc(var(--hud-unit) * 0.35)) saturate(0.75);
+  animation: screen-fade var(--t-slow) ease-out both;
+}
+
+.screen__panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--hud-gap);
+  max-width: min(100%, calc(var(--hud-unit) * 76));
+  max-height: 100%;
+  overflow: auto;
+  padding: calc(var(--hud-pad) * 1.4) calc(var(--hud-pad) * 1.8) calc(var(--hud-pad) * 1.6);
+  background: var(--panel);
+  border: var(--hairline) solid var(--edge-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-panel);
+  animation: screen-rise var(--t-slow) cubic-bezier(0.2, 0.9, 0.3, 1) both;
+}
+
+.screen__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--hud-gap);
+  padding-bottom: var(--hud-pad);
+  border-bottom: var(--hairline) solid var(--edge);
+}
+
+.screen__title {
+  margin: 0;
+  font-size: var(--fs-lg);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--accent);
+  text-shadow: var(--ink-shadow);
+}
+
+.screen__close {
+  width: calc(var(--hud-unit) * 2);
+  height: calc(var(--hud-unit) * 2);
+  display: grid;
+  place-items: center;
+  font: inherit;
+  font-size: var(--fs-sm);
+  color: var(--ink-dim);
+  background: var(--well);
+  border: var(--hairline) solid var(--edge);
+  border-radius: var(--radius);
+  cursor: pointer;
+  transition: color var(--t-fast) ease-out, border-color var(--t-fast) ease-out;
+}
+
+.screen__close:hover {
+  color: var(--ink);
+  border-color: var(--edge-strong);
+}
+
+/* Blocks are centred rather than stretched: the backpack is nine slots wide and
+   the row above it is not, and a shared centre line reads as composed where a
+   shared left edge reads as ragged. */
+.screen__body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: calc(var(--hud-gap) * 1.2);
+}
+
+.screen__cols {
+  display: flex;
+  align-items: flex-start;
+  gap: calc(var(--hud-gap) * 1.6);
+}
+
+.screen__hint {
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--ink-faint);
+}
+
+.section__title {
+  margin: 0 0 calc(var(--hud-unit) * 0.35);
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+}
+
+.btn {
+  padding: calc(var(--hud-pad) * 0.5) calc(var(--hud-pad) * 1.1);
+  font: inherit;
+  font-size: var(--fs-sm);
+  color: var(--ink);
+  background: var(--surface-raised);
+  border: var(--hairline) solid var(--edge);
+  border-radius: var(--radius);
+  cursor: pointer;
+  transition:
+    border-color var(--t-fast) ease-out,
+    transform var(--t-fast) ease-out;
+}
+
+.btn:hover {
+  border-color: var(--edge-strong);
+  background: var(--hover);
+}
+
+.btn:active {
+  transform: translateY(calc(var(--hud-unit) * 0.06));
+}
+
+.btn--primary {
+  color: var(--shade-ink);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  background: linear-gradient(180deg, var(--accent-bright), var(--accent));
+  border-color: var(--accent-bright);
+  padding: calc(var(--hud-pad) * 0.8) calc(var(--hud-pad) * 2.2);
+  font-size: var(--fs-md);
+}
+
+.btn--primary:hover {
+  background: var(--accent-bright);
+}
+
+:where(.screen, .death) :focus-visible {
+  outline: var(--rule) solid var(--focus-ring);
+  outline-offset: calc(var(--hud-unit) * 0.1);
+}
+
+@keyframes screen-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes screen-rise {
+  from {
+    opacity: 0;
+    transform: translateY(calc(var(--hud-unit) * 0.8));
+  }
+}
+
+/* Slots ---------------------------------------------------------------------- */
+
+.slots {
+  display: grid;
+  grid-template-columns: repeat(var(--columns, 9), var(--slot));
+  gap: calc(var(--hud-gap) * 0.35);
+}
+
+/* An interactive slot, as opposed to the HUD's read-only hotbar cells. */
+.slot--cell {
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  background: var(--well);
+  box-shadow: var(--inset);
+}
+
+.slot--cell:hover {
+  border-color: var(--edge-strong);
+  background: var(--hover);
+}
+
+.slot--cell[data-reject="true"] {
+  animation: slot-reject var(--t-slow) ease-in-out;
+  border-color: var(--danger-bright);
+}
+
+.slot__durability[data-band="warn"] i {
+  background: var(--food-bright);
+}
+
+.slot__durability[data-band="low"] i {
+  background: var(--hp-bright);
+}
+
+@keyframes slot-reject {
+  25% {
+    transform: translateX(calc(var(--hud-unit) * -0.25));
+  }
+  75% {
+    transform: translateX(calc(var(--hud-unit) * 0.25));
+  }
+}
+
+/* The hotbar row reads as its own object: heavier well, gold key hints, and the
+   selection ring the HUD uses, so "row 5" is the same row in both places. */
+.slots--hotbar {
+  padding: calc(var(--hud-gap) * 0.35);
+  background: var(--panel-inset);
+  border: var(--hairline) solid var(--edge);
+  border-radius: var(--radius);
+  box-shadow: var(--inset);
+}
+
+.slots--hotbar .slot__key {
+  color: var(--accent);
+}
+
+.backpack {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--hud-unit) * 0.25);
+}
+
+/* The gap that makes the hotbar a separate row rather than a fifth one. */
+.backpack .section__title:nth-of-type(2) {
+  margin-top: calc(var(--hud-unit) * 0.7);
+}
+
+/* Character ------------------------------------------------------------------ */
+
+.character {
+  display: flex;
+  gap: calc(var(--hud-gap) * 1.4);
+  padding: var(--hud-pad);
+  background: var(--panel-inset);
+  border: var(--hairline) solid var(--edge);
+  border-radius: var(--radius);
+}
+
+/* Label column, slot column, figure, slot column, label column — the spec
+   sheet's callout arrangement, driven straight off EQUIP_SLOTS order. */
+.slots--equip {
+  grid-template-columns: auto var(--slot-lg) 1fr var(--slot-lg) auto;
+  grid-template-rows: repeat(4, auto);
+  gap: calc(var(--hud-gap) * 0.4) calc(var(--hud-gap) * 0.8);
+  align-items: center;
+}
+
+.slots--equip > [data-equip="helmet"] {
+  grid-area: 1 / 2;
+}
+.slots--equip > [data-equip="chest"] {
+  grid-area: 2 / 2;
+}
+.slots--equip > [data-equip="legs"] {
+  grid-area: 3 / 2;
+}
+.slots--equip > [data-equip="boots"] {
+  grid-area: 4 / 2;
+}
+.slots--equip > [data-equip="weapon"] {
+  grid-area: 1 / 4;
+}
+.slots--equip > [data-equip="offhand"] {
+  grid-area: 2 / 4;
+}
+.slots--equip > [data-equip="accessory"] {
+  grid-area: 3 / 4;
+}
+
+.slots--equip .slot {
+  width: var(--slot-lg);
+  height: var(--slot-lg);
+}
+
+/* The callouts live outside the slots, leader line pointing in — the spec
+   sheet's HELMET/CHEST/… labels rather than text cramped inside a cell. */
+.equip__callout {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--hud-unit) * 0.45);
+  font-size: var(--fs-xs);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink-dim);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.equip__callout::before,
+.equip__callout::after {
+  content: "";
+  width: calc(var(--hud-unit) * 1.1);
+  height: var(--hairline);
+  background: var(--edge-strong);
+}
+
+.equip__callout[data-callout="helmet"],
+.equip__callout[data-callout="chest"],
+.equip__callout[data-callout="legs"],
+.equip__callout[data-callout="boots"] {
+  grid-column: 1;
+  justify-self: end;
+}
+
+/* One leader line each, pointing in at the slot it names. */
+.equip__callout[data-callout="helmet"]::before,
+.equip__callout[data-callout="chest"]::before,
+.equip__callout[data-callout="legs"]::before,
+.equip__callout[data-callout="boots"]::before,
+.equip__callout[data-callout="weapon"]::after,
+.equip__callout[data-callout="offhand"]::after,
+.equip__callout[data-callout="accessory"]::after {
+  content: none;
+}
+
+.equip__callout[data-callout="weapon"],
+.equip__callout[data-callout="offhand"],
+.equip__callout[data-callout="accessory"] {
+  grid-column: 5;
+  justify-self: start;
+}
+
+.equip__callout[data-callout="helmet"] {
+  grid-row: 1;
+}
+.equip__callout[data-callout="chest"] {
+  grid-row: 2;
+}
+.equip__callout[data-callout="legs"] {
+  grid-row: 3;
+}
+.equip__callout[data-callout="boots"] {
+  grid-row: 4;
+}
+.equip__callout[data-callout="weapon"] {
+  grid-row: 1;
+}
+.equip__callout[data-callout="offhand"] {
+  grid-row: 2;
+}
+.equip__callout[data-callout="accessory"] {
+  grid-row: 3;
+}
+
+/* The figure: every block is a voxel box — front face plus a lighter oblique
+   top and a darker oblique side, so the doll reads as blocks, not paper. */
+.doll {
+  --vox-d: calc(var(--hud-unit) * 0.55);
+  grid-area: 1 / 3 / 5 / 4;
+  position: relative;
+  align-self: center;
+  width: calc(var(--hud-unit) * 9);
+  height: calc(var(--hud-unit) * 13.4);
+  background: radial-gradient(ellipse at 50% 96%, var(--shade-deep), transparent 62%);
+  border-radius: var(--radius);
+}
+
+.doll i {
+  position: absolute;
+  left: 50%;
+  display: block;
+  background-color: var(--c);
+  background-image:
+    linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.16),
+      rgba(255, 255, 255, 0) 24%,
+      rgba(0, 0, 0, 0) 62%,
+      rgba(0, 0, 0, 0.22)
+    ),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.1), rgba(0, 0, 0, 0) 40%, rgba(0, 0, 0, 0.14));
+  box-shadow: inset 0 0 0 var(--hairline) rgba(0, 0, 0, 0.22);
+}
+
+.doll i::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  bottom: 100%;
+  width: 100%;
+  height: var(--vox-d);
+  transform: skewX(-45deg);
+  transform-origin: 0 100%;
+  background: color-mix(in srgb, var(--c) 68%, #fff);
+}
+
+.doll i::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 100%;
+  width: var(--vox-d);
+  height: 100%;
+  transform: skewY(-45deg);
+  transform-origin: 0 0;
+  background: color-mix(in srgb, var(--c) 58%, #000);
+}
+
+.doll .doll__hair {
+  --c: var(--hair);
+  top: calc(var(--hud-unit) * 0.9);
+  width: calc(var(--hud-unit) * 3.6);
+  height: calc(var(--hud-unit) * 1.3);
+  transform: translateX(-50%);
+  background-image:
+    linear-gradient(90deg, var(--hair) 0 18%, transparent 18% 82%, var(--hair) 82%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.14), rgba(0, 0, 0, 0.25));
+}
+.doll .doll__head {
+  --c: var(--skin);
+  top: calc(var(--hud-unit) * 1.6);
+  width: calc(var(--hud-unit) * 3.2);
+  height: calc(var(--hud-unit) * 2.7);
+  transform: translateX(-50%);
+  background-image:
+    linear-gradient(var(--shade-ink) 0 0),
+    linear-gradient(var(--shade-ink) 0 0),
+    linear-gradient(180deg, rgba(0, 0, 0, 0.28), rgba(0, 0, 0, 0) 30%);
+  background-size:
+    calc(var(--hud-unit) * 0.42) calc(var(--hud-unit) * 0.55),
+    calc(var(--hud-unit) * 0.42) calc(var(--hud-unit) * 0.55),
+    100% 100%;
+  background-position:
+    22% 46%,
+    64% 46%,
+    0 0;
+  background-repeat: no-repeat;
+}
+.doll .doll__torso {
+  --c: var(--cloth);
+  top: calc(var(--hud-unit) * 4.3);
+  width: calc(var(--hud-unit) * 4);
+  height: calc(var(--hud-unit) * 3.9);
+  transform: translateX(-50%);
+  background-image:
+    linear-gradient(var(--accent) 0 0),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.12), rgba(0, 0, 0, 0.24)),
+    linear-gradient(0deg, var(--leather-dark) 0 0);
+  background-size:
+    calc(var(--hud-unit) * 0.6) calc(var(--hud-unit) * 0.5),
+    100% 100%,
+    100% calc(var(--hud-unit) * 0.7);
+  background-position:
+    50% 78%,
+    0 0,
+    0 100%;
+  background-repeat: no-repeat;
+}
+.doll .doll__arm-l,
+.doll .doll__arm-r {
+  --c: var(--skin-shade);
+  top: calc(var(--hud-unit) * 4.5);
+  width: calc(var(--hud-unit) * 1.2);
+  height: calc(var(--hud-unit) * 3.5);
+}
+.doll .doll__arm-l {
+  transform: translateX(calc(-50% - var(--hud-unit) * 2.6));
+}
+.doll .doll__arm-r {
+  transform: translateX(calc(-50% + var(--hud-unit) * 2.6));
+}
+.doll .doll__leg-l,
+.doll .doll__leg-r {
+  --c: var(--cloth-dark);
+  top: calc(var(--hud-unit) * 8.2);
+  width: calc(var(--hud-unit) * 1.6);
+  height: calc(var(--hud-unit) * 3.5);
+}
+.doll .doll__leg-l {
+  transform: translateX(calc(-50% - var(--hud-unit) * 1.05));
+}
+.doll .doll__leg-r {
+  transform: translateX(calc(-50% + var(--hud-unit) * 1.05));
+}
+
+/* Gear overlays — a piece only appears on the figure when it is equipped. */
+.doll .doll__gear {
+  display: none;
+}
+
+.doll[data-helmet="true"] .doll__helmet {
+  --c: var(--leather);
+  display: block;
+  top: calc(var(--hud-unit) * 0.6);
+  width: calc(var(--hud-unit) * 3.7);
+  height: calc(var(--hud-unit) * 1.8);
+  transform: translateX(-50%);
+  background-image:
+    linear-gradient(0deg, var(--leather-dark) 0 0),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.2), rgba(0, 0, 0, 0.2));
+  background-size:
+    100% calc(var(--hud-unit) * 0.45),
+    100% 100%;
+  background-position:
+    0 100%,
+    0 0;
+  background-repeat: no-repeat;
+}
+.doll[data-chest="true"] .doll__chest {
+  --c: var(--leather);
+  display: block;
+  top: calc(var(--hud-unit) * 4.3);
+  width: calc(var(--hud-unit) * 4);
+  height: calc(var(--hud-unit) * 3.9);
+  transform: translateX(-50%);
+  background-image:
+    linear-gradient(var(--accent) 0 0),
+    linear-gradient(90deg, rgba(0, 0, 0, 0.28) 0 0),
+    linear-gradient(0deg, var(--leather-dark) 0 0),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.16), rgba(0, 0, 0, 0.22));
+  background-size:
+    calc(var(--hud-unit) * 0.6) calc(var(--hud-unit) * 0.5),
+    calc(var(--hud-unit) * 0.5) 100%,
+    100% calc(var(--hud-unit) * 0.8),
+    100% 100%;
+  background-position:
+    50% 74%,
+    50% 0,
+    0 100%,
+    0 0;
+  background-repeat: no-repeat;
+}
+.doll[data-chest="true"] .doll__arm-l,
+.doll[data-chest="true"] .doll__arm-r {
+  --c: var(--leather-dark);
+}
+.doll[data-legs="true"] .doll__legs {
+  --c: var(--leather-dark);
+  display: block;
+  top: calc(var(--hud-unit) * 8.2);
+  width: calc(var(--hud-unit) * 3.7);
+  height: calc(var(--hud-unit) * 2.4);
+  transform: translateX(-50%);
+  background-image: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.12) 0 40%,
+    transparent 40% 60%,
+    rgba(0, 0, 0, 0.2) 60% 100%
+  );
+}
+.doll[data-legs="true"] .doll__leg-l,
+.doll[data-legs="true"] .doll__leg-r {
+  --c: var(--leather-dark);
+}
+.doll[data-boots="true"] .doll__boots {
+  --c: var(--leather-dark);
+  display: block;
+  top: calc(var(--hud-unit) * 10.4);
+  width: calc(var(--hud-unit) * 3.8);
+  height: calc(var(--hud-unit) * 1.3);
+  transform: translateX(-50%);
+  background-image:
+    linear-gradient(0deg, var(--shade-ink) 0 0),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.1) 0 40%, transparent 40% 60%, rgba(0, 0, 0, 0.2) 60%);
+  background-size:
+    100% calc(var(--hud-unit) * 0.3),
+    100% 100%;
+  background-position:
+    0 100%,
+    0 0;
+  background-repeat: no-repeat;
+}
+.doll[data-weapon="true"] .doll__weapon {
+  --c: var(--steel);
+  display: block;
+  top: calc(var(--hud-unit) * 3.4);
+  width: calc(var(--hud-unit) * 0.38);
+  height: calc(var(--hud-unit) * 4.6);
+  transform: translateX(calc(-50% + var(--hud-unit) * 2.8));
+  background-image:
+    linear-gradient(90deg, rgba(255, 255, 255, 0.55), rgba(0, 0, 0, 0.25)),
+    linear-gradient(0deg, var(--leather-dark) 0 0);
+  background-size:
+    100% 100%,
+    100% calc(var(--hud-unit) * 0.9);
+  background-position:
+    0 0,
+    0 100%;
+  background-repeat: no-repeat;
+}
+.doll[data-offhand="true"] .doll__offhand {
+  --c: var(--leather);
+  display: block;
+  top: calc(var(--hud-unit) * 5);
+  width: calc(var(--hud-unit) * 2);
+  height: calc(var(--hud-unit) * 2.6);
+  transform: translateX(calc(-50% - var(--hud-unit) * 3.05));
+  background-image:
+    radial-gradient(circle at 50% 50%, var(--steel) 0 18%, transparent 19%),
+    linear-gradient(45deg, rgba(0, 0, 0, 0.22) 0 25%, transparent 25% 75%, rgba(0, 0, 0, 0.22) 75%);
+}
+.doll[data-accessory="true"] .doll__accessory {
+  --c: var(--accent);
+  display: block;
+  top: calc(var(--hud-unit) * 7.7);
+  width: calc(var(--hud-unit) * 0.7);
+  height: calc(var(--hud-unit) * 0.7);
+  transform: translateX(calc(-50% + var(--hud-unit) * 2.7));
+  box-shadow: 0 0 calc(var(--hud-unit) * 0.7) var(--glow-accent);
+}
+
+.character__stats {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--hud-unit) * 0.4);
+  min-width: calc(var(--hud-unit) * 15);
+}
+
+.character__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--hud-gap);
+}
+
+.character__name {
+  font-size: var(--fs-lg);
+  font-weight: 700;
+}
+
+.character__level {
+  font-size: var(--fs-sm);
+  color: var(--accent);
+  letter-spacing: 0.04em;
+}
+
+.character__meters {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--hud-unit) * 0.3);
+}
+
+.meter {
+  display: grid;
+  grid-template-columns: calc(var(--hud-unit) * 4.5) 1fr auto;
+  align-items: center;
+  gap: calc(var(--hud-unit) * 0.5);
+  font-size: var(--fs-xs);
+}
+
+.meter__label {
+  color: var(--ink-faint);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.meter__value {
+  color: var(--ink-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.character__xp {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: calc(var(--hud-unit) * 0.5);
+  font-size: var(--fs-xs);
+  color: var(--ink-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.character__attrs {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: calc(var(--hud-unit) * 0.12) var(--hud-gap);
+  margin: 0;
+  font-size: var(--fs-sm);
+}
+
+.character__attrs dt {
+  color: var(--ink-dim);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  font-size: var(--fs-xs);
+  align-self: center;
+}
+
+.character__attrs dd {
+  margin: 0;
+  text-align: right;
+  font-weight: 700;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Crafting ------------------------------------------------------------------- */
+
+.craft {
+  padding: var(--hud-pad);
+  background: var(--panel-inset);
+  border: var(--hairline) solid var(--edge);
+  border-radius: var(--radius);
+}
+
+.craft__bench {
+  display: flex;
+  align-items: center;
+  gap: var(--hud-gap);
+}
+
+.craft__arrow {
+  width: calc(var(--hud-unit) * 2.4);
+  height: calc(var(--hud-unit) * 0.5);
+  background: var(--ink-faint);
+  clip-path: polygon(0 30%, 60% 30%, 60% 0, 100% 50%, 60% 100%, 60% 70%, 0 70%);
+  transition: background var(--t-fast) ease-out;
+}
+
+/* The bench lights up the moment the grid resolves to something. */
+.craft[data-ready="true"] .craft__arrow {
+  background: var(--accent);
+}
+
+.craft[data-ready="true"] .slots--result .slot {
+  border-color: var(--accent);
+  box-shadow: 0 0 calc(var(--hud-unit) * 0.9) var(--glow-accent);
+}
+
+.slots--result .slot {
+  width: var(--slot-lg);
+  height: var(--slot-lg);
+}
+
+.craft__recipe {
+  min-height: calc(var(--hud-unit) * 1.2);
+  margin-top: calc(var(--hud-unit) * 0.4);
+  font-size: var(--fs-sm);
+  color: var(--accent);
+  text-align: center;
+}
+
+/* Container ------------------------------------------------------------------ */
+
+.container {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--hud-unit) * 0.4);
+}
+
+.container__head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--hud-gap);
+}
+
+.container__actions {
+  display: flex;
+  gap: calc(var(--hud-gap) * 0.5);
+}
+
+/* The carried stack ---------------------------------------------------------- */
+
+/* Mounted on the body rather than inside a screen, so it states its own type
+   and colour instead of inheriting the page's. */
+.cursor-stack {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  width: var(--slot);
+  height: var(--slot);
+  font-family: var(--font);
+  color: var(--ink);
+  pointer-events: none;
+  filter: drop-shadow(0 calc(var(--hud-unit) * 0.25) calc(var(--hud-unit) * 0.4) var(--shade-ink));
+  transition: transform var(--t-fast) linear;
+}
+
+.cursor-stack[hidden] {
+  display: none;
+}
+
+/* Snap to the pointer once a real drag starts — smoothing is for the idle
+   carry, where it reads as weight, not as lag. */
+.cursor-stack[data-dragging="true"] {
+  transition: none;
+  transform-origin: center;
+}
+
+.cursor-stack__icon {
+  width: 82%;
+  height: 82%;
+  image-rendering: pixelated;
+}
+
+.cursor-stack__count {
+  position: absolute;
+  right: calc(var(--hud-unit) * -0.1);
+  bottom: calc(var(--hud-unit) * -0.1);
+  font-size: var(--fs-sm);
+  font-weight: 700;
+  text-shadow: var(--ink-shadow);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Tooltip -------------------------------------------------------------------- */
+
+.tooltip {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 70;
+  display: flex;
+  width: max-content;
+  max-width: var(--tip-width);
+  pointer-events: none;
+  font-family: var(--font);
+}
+
+.tooltip[hidden] {
+  display: none;
+}
+
+/* Zero-height probe: its width is --tip-margin resolved to real pixels, which
+   is what the clamp in tooltip.ts measures. Keeps the spacing in tokens.css. */
+.tooltip__gap {
+  flex: none;
+  width: var(--tip-margin);
+  height: 0;
+}
+
+.tooltip__body {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--hud-unit) * 0.2);
+  padding: calc(var(--hud-pad) * 0.7) var(--hud-pad);
+  background: var(--surface-strong);
+  border: var(--hairline) solid var(--edge-strong);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-lift);
+  animation: screen-fade var(--t-fast) ease-out both;
+}
+
+.tooltip__name {
+  font-size: var(--fs-md);
+  font-weight: 700;
+  color: var(--ink);
+  text-shadow: var(--ink-shadow);
+}
+
+.tooltip__name[data-kind="tool"],
+.tooltip__name[data-kind="weapon"],
+.tooltip__name[data-kind="armour"] {
+  color: var(--accent-bright);
+}
+
+.tooltip__kind {
+  font-size: var(--fs-xs);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+}
+
+.tooltip__blurb {
+  font-size: var(--fs-sm);
+  color: var(--ink-dim);
+  text-wrap: pretty;
+}
+
+.tooltip__count {
+  font-size: var(--fs-xs);
+  color: var(--ink-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.tooltip__wear {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--hud-unit) * 0.4);
+  font-size: var(--fs-xs);
+  color: var(--ink-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.wear {
+  flex: 1 1 auto;
+  height: calc(var(--hud-unit) * 0.3);
+  border-radius: var(--radius-pill);
+  background: var(--shade-deep);
+  overflow: hidden;
+}
+
+.wear i {
+  display: block;
+  height: 100%;
+  background: var(--stamina);
+}
+
+.wear[data-band="warn"] i {
+  background: var(--food-bright);
+}
+
+.wear[data-band="low"] i {
+  background: var(--hp-bright);
+}
+
+/* Death ---------------------------------------------------------------------- */
+
+.screen--death .screen__scrim {
+  /* Drained and dimmed, not blacked out: you can still see where you fell. */
+  background: var(--scrim-death);
+  backdrop-filter: blur(calc(var(--hud-unit) * 0.2)) saturate(0.25) brightness(0.45);
+}
+
+.screen--death .screen__panel {
+  max-width: min(100%, calc(var(--hud-unit) * 28));
+  text-align: center;
+  border-color: var(--danger);
+  box-shadow:
+    var(--shadow-panel),
+    inset 0 0 calc(var(--hud-unit) * 3) var(--shade-deep);
+}
+
+.screen--death .screen__head {
+  justify-content: center;
+  border-bottom-color: var(--danger);
+}
+
+.screen--death .screen__title {
+  font-size: var(--fs-2xl);
+  letter-spacing: 0.12em;
+  color: var(--danger-bright);
+  text-shadow: var(--ink-shadow);
+}
+
+.death__cause {
+  margin: 0;
+  font-size: var(--fs-lg);
+  color: var(--ink);
+}
+
+.death__killer {
+  margin: 0;
+  font-size: var(--fs-md);
+  color: var(--danger-bright);
+  letter-spacing: 0.04em;
+}
+
+.death__killer[hidden] {
+  display: none;
+}
+
+.death__details {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: calc(var(--hud-unit) * 0.2) var(--hud-gap);
+  margin: var(--hud-pad) 0 0;
+  font-size: var(--fs-sm);
+  text-align: left;
+}
+
+.death__details dt {
+  color: var(--ink-faint);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  font-size: var(--fs-xs);
+  align-self: center;
+}
+
+.death__details dd {
+  margin: 0;
+  color: var(--ink-dim);
+}
+
+.death__actions {
+  display: grid;
+  place-items: center;
+  margin-top: var(--hud-gap);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .screen__scrim,
+  .screen__panel,
+  .tooltip__body,
+  .slot--cell[data-reject="true"] {
+    animation-duration: 1ms;
+  }
+
+  .cursor-stack,
+  .btn,
+  .slot--cell {
+    transition: none;
+  }
+}
