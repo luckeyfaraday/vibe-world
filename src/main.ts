@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { CHUNK_SIZE, SEA_LEVEL, WORLD_EXTENT } from "@sim/world/constants";
+import { CHUNK_SIZE, SEA_LEVEL, VOXELS_PER_METRE, WORLD_EXTENT } from "@sim/world/constants";
 import { VoxelWorld } from "@sim/world/world";
 import {
   BlockMaterialSet,
@@ -11,7 +11,34 @@ import { WORLDGEN_BLOCKS, WorldgenChunkLoader, alphaRegionGraph, terrainHeight }
 import { MeshWorkerPool } from "./workers/MeshWorkerPool";
 
 const WORLD_SEED = 0x51be_2026;
+
+/**
+ * Scene units are voxels, and there are eight to the metre. Everything with a
+ * physical meaning is written in metres and converted here, once — the numbers
+ * in this file were authored when a unit was a metre, so leaving any of them
+ * bare puts it an eighth of where it belongs (a spawn at y=104 was above the
+ * treetops and is now forty metres underground).
+ */
+function m(metres: number): number {
+  return metres * VOXELS_PER_METRE;
+}
+
+/** Horizontal streaming reach. One chunk is 32 voxels, so four metres. */
 const STREAM_RADIUS = 12;
+/**
+ * Vertical reach is deliberately shorter than the horizontal. The resident set
+ * is a sphere by default, and a full sphere at radius 12 is ~7,200 sub-chunks;
+ * clamping to +-4 brings it to ~3,900, which is what the engine carried before
+ * the rescale. Sixteen metres up and down covers surface relief, and the window
+ * follows the player down into caves.
+ */
+const STREAM_VERTICAL_RADIUS = 4;
+
+/**
+ * Fog has to close before the streaming radius does, or the world visibly ends
+ * at a hard edge. Tuned so exp2 fog is ~95% opaque at the radius.
+ */
+const FOG_DENSITY = 0.0045;
 const SKY_COLOR = new THREE.Color(0x92b8d8);
 
 const boot = document.querySelector<HTMLElement>("#boot");
@@ -59,11 +86,12 @@ const scene = new THREE.Scene();
 scene.background = SKY_COLOR;
 // Keep Three's scene fog in sync for future non-block materials. BlockMaterial
 // performs the same exp2 blend itself because it is a RawShaderMaterial.
-scene.fog = new THREE.FogExp2(SKY_COLOR, 0.006);
+scene.fog = new THREE.FogExp2(SKY_COLOR, FOG_DENSITY);
 
-const camera = new THREE.PerspectiveCamera(70, 1, 0.1, 700);
+// Far plane sits just past the streaming radius; there is nothing resident
+// beyond it to draw. Near plane is 2.5 cm, well inside one voxel.
+const camera = new THREE.PerspectiveCamera(70, 1, 0.2, (STREAM_RADIUS + 2) * CHUNK_SIZE);
 camera.rotation.order = "YXZ";
-camera.position.set(WORLD_EXTENT * 0.5 - 32, 104, WORLD_EXTENT * 0.5);
 let yaw = -Math.PI * 0.5;
 let pitch = -0.28;
 
@@ -81,11 +109,14 @@ materials.setSun(
   new THREE.Color(0xffe4b0),
   new THREE.Color(0x566b83),
 );
-materials.setFog(SKY_COLOR, 0.006, 0.0105);
+// The second density is the denser blend the cutout groups use; keep the ratio
+// the art direction was tuned at rather than restating both numbers.
+materials.setFog(SKY_COLOR, FOG_DENSITY, FOG_DENSITY * 1.75);
 const meshWorkers = new MeshWorkerPool();
 const worldgenWorkers = new WorldgenChunkLoader(WORLD_SEED, undefined, 4);
 const streamer = new ChunkStreamer(world, WORLDGEN_BLOCKS, scene, materials, meshWorkers, worldgenWorkers, {
   radius: STREAM_RADIUS,
+  verticalRadius: STREAM_VERTICAL_RADIUS,
   loadsPerFrame: 12,
   meshesPerFrame: 3,
   uploadsPerFrame: 4,
@@ -130,6 +161,13 @@ const graph = alphaRegionGraph(WORLD_SEED);
 const forestSite = graph.regions.find((region) => region.biome === "forest")?.sites[0];
 const plainsSite = graph.regions.find((region) => region.biome === "plains")?.sites[0];
 
+// Spawn on the ground at the middle of the map rather than at a fixed height:
+// terrain now sits around y=512, so any hardcoded altitude is either buried or
+// in the stratosphere.
+const spawnX = Math.round(WORLD_EXTENT * 0.5);
+const spawnZ = Math.round(WORLD_EXTENT * 0.5);
+camera.position.set(spawnX, terrainHeight(WORLD_SEED, spawnX, spawnZ, graph) + m(1.7), spawnZ);
+
 function landscapePose(
   label: CameraPose["label"],
   targetX: number,
@@ -137,12 +175,12 @@ function landscapePose(
   offsetX: number,
   offsetZ: number,
 ): CameraPose {
-  const targetY = terrainHeight(WORLD_SEED, targetX, targetZ, graph) + 4;
+  const targetY = terrainHeight(WORLD_SEED, targetX, targetZ, graph) + m(4);
   return {
     label,
     position: new THREE.Vector3(
       targetX + offsetX,
-      terrainHeight(WORLD_SEED, targetX + offsetX, targetZ + offsetZ, graph) + 38,
+      terrainHeight(WORLD_SEED, targetX + offsetX, targetZ + offsetZ, graph) + m(12),
       targetZ + offsetZ,
     ),
     target: new THREE.Vector3(targetX, targetY, targetZ),
@@ -152,11 +190,12 @@ function landscapePose(
 const benchmarkPoses: readonly CameraPose[] = [
   {
     label: "coast",
-    position: new THREE.Vector3(148, 101, WORLD_EXTENT * 0.5 + 34),
-    target: new THREE.Vector3(45, SEA_LEVEL - 2, WORLD_EXTENT * 0.5),
+    // Just inland of the shelf, looking out over the water at the world edge.
+    position: new THREE.Vector3(m(90), SEA_LEVEL + m(9), WORLD_EXTENT * 0.5 + m(18)),
+    target: new THREE.Vector3(m(30), SEA_LEVEL - m(2), WORLD_EXTENT * 0.5),
   },
-  landscapePose("forest", forestSite?.x ?? 430, forestSite?.z ?? 430, -58, 46),
-  landscapePose("plains", plainsSite?.x ?? 650, plainsSite?.z ?? 590, -64, 42),
+  landscapePose("forest", forestSite?.x ?? m(430), forestSite?.z ?? m(430), -m(18), m(15)),
+  landscapePose("plains", plainsSite?.x ?? m(650), plainsSite?.z ?? m(590), -m(20), m(14)),
 ];
 
 function orientToward(target: THREE.Vector3): void {
@@ -255,7 +294,7 @@ function moveCamera(delta: number): void {
     const progress = Math.min(1, elapsedMs / traceDurationMs);
     if (progress >= 1) {
       const outsideWorld = (STREAM_RADIUS + 2) * CHUNK_SIZE;
-      camera.position.set(WORLD_EXTENT + outsideWorld, 92, WORLD_EXTENT * 0.5);
+      camera.position.set(WORLD_EXTENT + outsideWorld, SEA_LEVEL, WORLD_EXTENT * 0.5);
       yaw = -Math.PI * 0.5;
       pitch = -0.2;
       return;
@@ -267,7 +306,7 @@ function moveCamera(delta: number): void {
     return;
   }
 
-  const speed = (keys.has("ShiftLeft") || keys.has("ShiftRight")) ? 110 : 45;
+  const speed = (keys.has("ShiftLeft") || keys.has("ShiftRight")) ? m(14) : m(5.6);
   const forward = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw));
   const right = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
   if (keys.has("KeyW")) camera.position.addScaledVector(forward, speed * delta);

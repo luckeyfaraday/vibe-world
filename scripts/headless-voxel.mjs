@@ -140,7 +140,8 @@ async function waitForCaptureReady(sendPage, index, label) {
 }
 
 export const CAPTURE_RADIUS = 12;
-export const SUB_CHUNKS_PER_COLUMN = 8;
+/** Must track STREAM_VERTICAL_RADIUS in src/main.ts. */
+export const CAPTURE_VERTICAL_RADIUS = 4;
 
 export function ringColumnCount(radius) {
   let columns = 0;
@@ -152,11 +153,34 @@ export function ringColumnCount(radius) {
   return columns;
 }
 
+/**
+ * Sub-chunks the streamer residents for a centred camera: the radius sphere,
+ * clamped to `verticalRadius` above and below.
+ *
+ * This used to be `columns * 8`, one full column each. That was right when a
+ * column was eight sub-chunks; the micro-voxel rescale took it to 64 and the
+ * streamer now culls vertically, so a column-based count overshoots by ~2x and
+ * the readiness floor below could never be met — every capture pose timed out.
+ */
+export function ringChunkCount(radius, verticalRadius) {
+  let chunks = 0;
+  for (let dz = -radius; dz <= radius; dz += 1) {
+    for (let dx = -radius; dx <= radius; dx += 1) {
+      const columnDistance = Math.hypot(dx, dz);
+      if (columnDistance > radius) continue;
+      for (let dy = -verticalRadius; dy <= verticalRadius; dy += 1) {
+        if (Math.hypot(columnDistance, dy) <= radius) chunks += 1;
+      }
+    }
+  }
+  return chunks;
+}
+
 // Completeness floor for any fixed view: even a corner pose keeps at least a
 // quarter of its radius-12 ring inside the finite world. Guards against a
 // degenerate/under-reported desired count slipping past `loaded >= desired`.
 export const MINIMUM_DESIRED_CHUNKS = Math.ceil(
-  (ringColumnCount(CAPTURE_RADIUS) * SUB_CHUNKS_PER_COLUMN) / 4,
+  ringChunkCount(CAPTURE_RADIUS, CAPTURE_VERTICAL_RADIUS) / 4,
 );
 
 /**
@@ -359,7 +383,7 @@ async function main() {
     diagnosticFailures.push(String(error));
   }
 
-  const loadedBound = ringColumnCount(CAPTURE_RADIUS) * SUB_CHUNKS_PER_COLUMN;
+  const loadedBound = ringChunkCount(CAPTURE_RADIUS, CAPTURE_VERTICAL_RADIUS);
   if (trace) {
     if (trace.maxLoadedChunks > loadedBound || trace.finalLoadedChunks !== 0) {
       diagnosticFailures.push(`chunk residency leaked: max=${trace.maxLoadedChunks}, final=${trace.finalLoadedChunks}, bound=${loadedBound}`);

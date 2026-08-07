@@ -2,8 +2,7 @@ import * as THREE from "three";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BlockMaterialSet } from "../../src/render/materials/BlockMaterial";
 import type { MeshingInput, MeshingResult, PackedMeshGroup } from "../../src/render/meshing/types";
-import { ChunkStreamer } from "../../src/render/streaming/ChunkStreamer";
-import { COLUMN_HEIGHT } from "../../src/sim/world/constants";
+import { ChunkStreamer, MAX_LOAD_ATTEMPTS, MAX_MESH_ATTEMPTS } from "../../src/render/streaming/ChunkStreamer";
 import { PaletteSubChunk } from "../../src/sim/world/palette";
 import { DEFAULT_BLOCKS } from "../../src/sim/world/registry";
 import type { ChunkPos } from "../../src/sim/world/types";
@@ -81,7 +80,7 @@ function errorStreamer(
     {} as BlockMaterialSet,
     { mesh } as unknown as MeshWorkerPool,
     loader,
-    { radius: 0, loadsPerFrame: COLUMN_HEIGHT, meshesPerFrame, uploadsPerFrame: 0, onError },
+    { radius: 0, loadsPerFrame: 4, meshesPerFrame, uploadsPerFrame: 0, onError },
   );
   return { streamer, world, camera };
 }
@@ -117,31 +116,37 @@ describe("ChunkStreamer mesh failure relevance", () => {
       {} as BlockMaterialSet,
       { mesh } as unknown as MeshWorkerPool,
       { load: () => new PaletteSubChunk() },
-      { radius: 0, loadsPerFrame: COLUMN_HEIGHT, meshesPerFrame: 1, uploadsPerFrame: 0, onError },
+      // Radius 1 rather than 0: this test needs several chunks in flight at
+      // once, and the resident set is a sphere, so radius 0 is a single chunk.
+      { radius: 1, loadsPerFrame: 32, meshesPerFrame: 1, uploadsPerFrame: 0, onError },
     );
 
     streamer.update(camera);
     await settle();
-    // One mesh per frame, so it takes a frame per sub-chunk to drain the column.
-    for (let index = 0; index < COLUMN_HEIGHT; index += 1) streamer.update(camera);
-    expect(pending).toHaveLength(COLUMN_HEIGHT);
+    // Ask the streamer how many chunks its ring wants rather than restating the
+    // geometry here, which is what went stale when COLUMN_HEIGHT moved 8 -> 64.
+    const chunks = streamer.desiredCount;
+    expect(chunks).toBeGreaterThan(2);
+    // One mesh per frame, so it takes a frame per chunk to drain the ring.
+    for (let index = 0; index < chunks; index += 1) streamer.update(camera);
+    expect(pending).toHaveLength(chunks);
 
     const superseded = pending[0]!;
     const { cx, cy, cz } = superseded.input.position;
     expect(world.setBlock(cx * 32 + 1, cy * 32 + 1, cz * 32 + 1, 1)).toBe(0);
     streamer.update(camera);
-    expect(pending).toHaveLength(COLUMN_HEIGHT + 1);
-    expect(pending[COLUMN_HEIGHT]!.input.position).toEqual(superseded.input.position);
+    expect(pending).toHaveLength(chunks + 1);
+    expect(pending[chunks]!.input.position).toEqual(superseded.input.position);
 
     superseded.reject(new Error("superseded mesh failed"));
-    pending[COLUMN_HEIGHT]!.resolve(emptyMesh(pending[COLUMN_HEIGHT]!.input.position));
+    pending[chunks]!.resolve(emptyMesh(pending[chunks]!.input.position));
     await settle();
     expect(onError).not.toHaveBeenCalled();
     expect(streamer.queuedMeshes).toBe(0);
 
     streamer.dispose();
     pending[1]!.reject(new Error("dispose-time mesh failed"));
-    for (const deferred of pending.slice(2, COLUMN_HEIGHT)) deferred.resolve(emptyMesh(deferred.input.position));
+    for (const deferred of pending.slice(2, chunks)) deferred.resolve(emptyMesh(deferred.input.position));
     await settle();
     expect(onError).not.toHaveBeenCalled();
   });
@@ -156,8 +161,8 @@ describe("ChunkStreamer load failure policy", () => {
 
     await pump(streamer, camera, 12);
 
-    expect(load).toHaveBeenCalledTimes(COLUMN_HEIGHT);
-    expect(onError).toHaveBeenCalledTimes(COLUMN_HEIGHT);
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveBeenCalledTimes(1);
     expect(onError.mock.calls.every(([, stage]) => stage === "load")).toBe(true);
     expect(streamer.queuedLoads).toBe(0);
     expect(streamer.loadingCount).toBe(0);
@@ -174,7 +179,7 @@ describe("ChunkStreamer load failure policy", () => {
 
     await pump(streamer, camera, 10);
 
-    expect(onError).toHaveBeenCalledTimes(COLUMN_HEIGHT);
+    expect(onError).toHaveBeenCalledTimes(1);
     expect(onError.mock.calls.every(([error, stage]) => stage === "load"
       && error.message.includes("stopped"))).toBe(true);
     expect(streamer.queuedLoads).toBe(0);
@@ -198,9 +203,9 @@ describe("ChunkStreamer load failure policy", () => {
     await pump(streamer, camera, 24);
 
     expect(onError).not.toHaveBeenCalled();
-    expect(streamer.residentCount).toBe(COLUMN_HEIGHT);
-    expect(world.loadedChunkCount).toBe(COLUMN_HEIGHT);
-    expect(load).toHaveBeenCalledTimes(3 * COLUMN_HEIGHT);
+    expect(streamer.residentCount).toBe(1);
+    expect(world.loadedChunkCount).toBe(1);
+    expect(load).toHaveBeenCalledTimes(3);
     streamer.dispose();
   });
 
@@ -212,8 +217,8 @@ describe("ChunkStreamer load failure policy", () => {
 
     await pump(streamer, camera, 60);
 
-    expect(load).toHaveBeenCalledTimes(4 * COLUMN_HEIGHT);
-    expect(onError).toHaveBeenCalledTimes(COLUMN_HEIGHT);
+    expect(load).toHaveBeenCalledTimes(MAX_LOAD_ATTEMPTS);
+    expect(onError).toHaveBeenCalledTimes(1);
     expect(streamer.queuedLoads).toBe(0);
     expect(streamer.loadingCount).toBe(0);
     streamer.dispose();
@@ -232,13 +237,13 @@ describe("ChunkStreamer mesh retry policy", () => {
       return Promise.resolve(emptyMesh(input.position));
     });
     const onError = vi.fn();
-    const { streamer, camera } = errorStreamer({ load: () => new PaletteSubChunk() }, mesh, onError, COLUMN_HEIGHT);
+    const { streamer, camera } = errorStreamer({ load: () => new PaletteSubChunk() }, mesh, onError, 4);
 
     await pump(streamer, camera, 12);
 
     expect(onError).not.toHaveBeenCalled();
     expect(streamer.queuedMeshes).toBe(0);
-    expect(mesh).toHaveBeenCalledTimes(3 * COLUMN_HEIGHT);
+    expect(mesh).toHaveBeenCalledTimes(MAX_MESH_ATTEMPTS);
     streamer.dispose();
   });
 
@@ -246,12 +251,12 @@ describe("ChunkStreamer mesh retry policy", () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     const mesh = vi.fn(() => Promise.reject(transientFailure("mesh worker reset")));
     const onError = vi.fn();
-    const { streamer, camera } = errorStreamer({ load: () => new PaletteSubChunk() }, mesh, onError, COLUMN_HEIGHT);
+    const { streamer, camera } = errorStreamer({ load: () => new PaletteSubChunk() }, mesh, onError, 4);
 
     await pump(streamer, camera, 12);
 
-    expect(mesh).toHaveBeenCalledTimes(3 * COLUMN_HEIGHT);
-    expect(onError).toHaveBeenCalledTimes(COLUMN_HEIGHT);
+    expect(mesh).toHaveBeenCalledTimes(MAX_MESH_ATTEMPTS);
+    expect(onError).toHaveBeenCalledTimes(1);
     expect(onError.mock.calls.every(([, stage]) => stage === "mesh")).toBe(true);
     expect(streamer.queuedMeshes).toBe(0);
     streamer.dispose();
@@ -261,12 +266,12 @@ describe("ChunkStreamer mesh retry policy", () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     const mesh = vi.fn(() => Promise.reject(permanentFailure("mesh worker pool is stopped")));
     const onError = vi.fn();
-    const { streamer, camera } = errorStreamer({ load: () => new PaletteSubChunk() }, mesh, onError, COLUMN_HEIGHT);
+    const { streamer, camera } = errorStreamer({ load: () => new PaletteSubChunk() }, mesh, onError, 4);
 
     await pump(streamer, camera, 12);
 
-    expect(mesh).toHaveBeenCalledTimes(COLUMN_HEIGHT);
-    expect(onError).toHaveBeenCalledTimes(COLUMN_HEIGHT);
+    expect(mesh).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveBeenCalledTimes(1);
     expect(streamer.queuedMeshes).toBe(0);
     streamer.dispose();
   });

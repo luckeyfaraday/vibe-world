@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CHUNK_SIZE, COLUMN_HEIGHT, WORLD_EXTENT } from "../../src/sim/world/constants";
+import { CHUNK_SIZE, WORLD_EXTENT } from "../../src/sim/world/constants";
 import { PaletteSubChunk } from "../../src/sim/world/palette";
 import type { ChunkPos } from "../../src/sim/world/types";
 import { DEFAULT_BLOCKS } from "../../src/sim/world/registry";
@@ -64,10 +64,10 @@ describe("ChunkStreamer loading lifecycle", () => {
     expect(loaded.length).toBeGreaterThan(0);
     const chunksPerAxis = WORLD_EXTENT / CHUNK_SIZE;
     expect(loaded.every(({ cx, cz }) => cx >= 0 && cx < chunksPerAxis && cz >= 0 && cz < chunksPerAxis)).toBe(true);
-    // Thirteen columns fall inside radius 2, and the streamer resides a full
-    // vertical column each. Derived, not literal: COLUMN_HEIGHT moved 8 -> 64
-    // with the micro-voxel rescale and a hardcoded bound silently went stale.
-    expect(maximumResident).toBeLessThanOrEqual(13 * COLUMN_HEIGHT);
+    // The resident set is a sphere of the streaming radius, so bound it by that
+    // sphere's volume rather than by a literal. Restating the geometry here is
+    // what went stale when COLUMN_HEIGHT moved 8 -> 64.
+    expect(maximumResident).toBeLessThanOrEqual(Math.ceil((4 / 3) * Math.PI * 2 ** 3));
     expect(world.loadedChunkCount).toBe(0);
     expect(unloaded.length).toBe(loaded.length);
     streamer.dispose();
@@ -131,8 +131,8 @@ describe("ChunkStreamer loading lifecycle", () => {
       streamer.update(camera);
       await settle();
       expect([...attempts.values()].every((attempt) => attempt === 2)).toBe(true);
-      expect(streamer.residentCount).toBe(8);
-      expect(world.loadedChunkCount).toBe(8);
+      expect(streamer.residentCount).toBe(1);
+      expect(world.loadedChunkCount).toBe(1);
       streamer.dispose();
     },
   );
@@ -190,9 +190,7 @@ describe("ChunkStreamer loading lifecycle", () => {
       materials,
       recoveringWorkers,
       { load: () => new PaletteSubChunk() },
-      // Budgets must clear one whole column in a frame for this test to isolate
-      // the requeue: radius 0 still means COLUMN_HEIGHT sub-chunks, not one.
-      { radius: 0, loadsPerFrame: COLUMN_HEIGHT, meshesPerFrame: COLUMN_HEIGHT * 2, uploadsPerFrame: 0 },
+      { radius: 0, loadsPerFrame: 8, meshesPerFrame: 16, uploadsPerFrame: 0 },
     );
 
     camera.position.set(16, 70, 16);
@@ -200,12 +198,12 @@ describe("ChunkStreamer loading lifecycle", () => {
     await settle();
     streamer.update(camera);
     await settle();
-    expect(mesh).toHaveBeenCalledTimes(COLUMN_HEIGHT);
+    expect(mesh).toHaveBeenCalledTimes(1);
 
     streamer.update(camera);
     await settle();
     // Exactly one extra call: the single rejected chunk, requeued and retried.
-    expect(mesh).toHaveBeenCalledTimes(COLUMN_HEIGHT + 1);
+    expect(mesh).toHaveBeenCalledTimes(2);
     streamer.dispose();
   });
 
@@ -231,7 +229,7 @@ describe("ChunkStreamer loading lifecycle", () => {
     camera.position.set(16, 70, 16);
     streamer.update(camera);
     await settle();
-    expect(returned).toHaveLength(8);
+    expect(returned).toHaveLength(1);
     expect(streamer.loadingCount).toBe(0);
     expect(streamer.residentCount).toBe(0);
     streamer.dispose();
@@ -261,7 +259,7 @@ describe("ChunkStreamer loading lifecycle", () => {
     camera.position.set(16, 70, 16);
     expect(() => streamer.update(camera)).not.toThrow();
     await settle();
-    expect(returned).toHaveLength(8);
+    expect(returned).toHaveLength(1);
     expect(streamer.loadingCount).toBe(0);
     expect(streamer.residentCount).toBe(0);
     expect(world.loadedChunkCount).toBe(0);

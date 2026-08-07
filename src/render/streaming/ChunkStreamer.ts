@@ -17,6 +17,18 @@ export interface ChunkLoader {
 
 export interface ChunkStreamerOptions {
   readonly radius?: number;
+  /**
+   * Sub-chunks above and below the camera to consider, in chunks. Defaults to
+   * `radius`, which makes the resident set a sphere.
+   *
+   * This exists because the streamer used to resident every sub-chunk in a
+   * column whatever the camera height. At eight sub-chunks per column that was
+   * merely wasteful; the micro-voxel rescale took columns to 64, which put the
+   * resident set at roughly 29,000 chunks at radius 12 — not a tuning problem
+   * but an unshippable one. Lowering this below `radius` trades vertical reach
+   * for chunk count, which is usually the right trade above ground.
+   */
+  readonly verticalRadius?: number;
   readonly loadsPerFrame?: number;
   readonly meshesPerFrame?: number;
   readonly uploadsPerFrame?: number;
@@ -26,9 +38,9 @@ export interface ChunkStreamerOptions {
 }
 
 /** Initial attempt plus three transient retries before a load is unrecovered. */
-const MAX_LOAD_ATTEMPTS = 4;
+export const MAX_LOAD_ATTEMPTS = 4;
 /** Initial attempt plus two transient retries before a mesh is unrecovered. */
-const MAX_MESH_ATTEMPTS = 3;
+export const MAX_MESH_ATTEMPTS = 3;
 
 /** True when the rejecting layer marked the failure unrecoverable (stopped pool/loader). */
 export function isPermanentChunkError(error: unknown): boolean {
@@ -67,6 +79,7 @@ interface UploadRequest {
 export class ChunkStreamer {
   readonly culler: ChunkCuller;
   private readonly radius: number;
+  private readonly verticalRadius: number;
   private readonly loadsPerFrame: number;
   private readonly meshesPerFrame: number;
   private readonly uploadsPerFrame: number;
@@ -102,6 +115,7 @@ export class ChunkStreamer {
     culler = new ChunkCuller(),
   ) {
     this.radius = options.radius ?? 12;
+    this.verticalRadius = options.verticalRadius ?? this.radius;
     this.loadsPerFrame = options.loadsPerFrame ?? 2;
     this.meshesPerFrame = options.meshesPerFrame ?? 1;
     this.uploadsPerFrame = options.uploadsPerFrame ?? 2;
@@ -197,11 +211,18 @@ export class ChunkStreamer {
         const requestCx = cx + dx;
         const requestCz = cz + dz;
         if (requestCx < 0 || requestCx >= columnWidth || requestCz < 0 || requestCz >= columnWidth) continue;
-        for (let cy = 0; cy < COLUMN_HEIGHT; cy += 1) {
+        const firstCy = Math.max(0, cameraCy - this.verticalRadius);
+        const lastCy = Math.min(COLUMN_HEIGHT - 1, cameraCy + this.verticalRadius);
+        for (let cy = firstCy; cy <= lastCy; cy += 1) {
+          // Cull on true 3D distance, so a column near the edge of the disc
+          // contributes only the sub-chunks level with the camera rather than
+          // its full height. Without this the resident set is the disc times
+          // COLUMN_HEIGHT, which the micro-voxel rescale made unshippable.
+          const distance = Math.sqrt(columnDistance * columnDistance + (cy - cameraCy) ** 2);
+          if (distance > this.radius) continue;
           const position = { cx: requestCx, cy, cz: requestCz };
           const key = chunkKey(position.cx, position.cy, position.cz);
           next.add(key);
-          const distance = Math.sqrt(columnDistance * columnDistance + (cy - cameraCy) ** 2);
           if (!this.resident.has(key) && !this.loading.has(key) && !this.failedLoads.has(key)) {
             requests.push({ position, distance });
           }
