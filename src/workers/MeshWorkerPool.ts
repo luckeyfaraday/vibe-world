@@ -105,7 +105,7 @@ export class MeshWorkerPool {
         entry.input.light.buffer,
         entry.input.tables.opaque.buffer,
         entry.input.tables.group.buffer,
-        entry.input.tables.textureLayers.buffer,
+        entry.input.tables.color.buffer,
       ];
       try {
         slot.worker.postMessage(request, transfers);

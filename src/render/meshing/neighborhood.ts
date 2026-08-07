@@ -1,5 +1,5 @@
 import { CHUNK_SIZE } from "../../sim/world/constants";
-import type { BlockRegistry, ChunkPos, WorldView } from "../../sim/world/types";
+import type { ChunkPos, WorldView } from "../../sim/world/types";
 import { PADDED_CHUNK_SIZE, paddedIndex, type BlockMeshDef, type MeshingInput } from "./types";
 import { createMeshingTables } from "./types";
 
@@ -23,13 +23,4 @@ export function buildMeshingInput(
     }
   }
   return { position, blocks, light, tables: createMeshingTables(definitions) };
-}
-
-export function meshDefinitionsFromRegistry(registry: BlockRegistry): BlockMeshDef[] {
-  return registry.all.map((definition) => ({
-    id: definition.id,
-    opaque: definition.opaque,
-    group: definition.name === "water" ? "water" : definition.opaque ? "opaque" : "transparent",
-    textureLayers: [definition.id, definition.id, definition.id, definition.id, definition.id, definition.id],
-  }));
 }

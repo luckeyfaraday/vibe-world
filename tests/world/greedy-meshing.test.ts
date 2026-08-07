@@ -9,8 +9,10 @@ function input(): MeshingInput {
     blocks: new Uint16Array(PADDED_CHUNK_SIZE ** 3),
     light: new Uint16Array(PADDED_CHUNK_SIZE ** 3),
     tables: createMeshingTables([
-      { id: 0, opaque: false, group: "opaque", textureLayers: [0, 0, 0, 0, 0, 0] },
-      { id: 1, opaque: true, group: "opaque", textureLayers: [1, 1, 2, 3, 1, 1] },
+      { id: 0, opaque: false, group: "opaque", color: [0, 0, 0], colorJitter: 0 },
+      // Zero jitter keeps this suite about geometry: with jitter the shade
+      // joins the merge key and quad counts would depend on the palette.
+      { id: 1, opaque: true, group: "opaque", color: [128, 128, 128], colorJitter: 0 },
     ]),
   };
 }
@@ -20,8 +22,10 @@ function setBlock(meshInput: MeshingInput, x: number, y: number, z: number, bloc
 }
 
 describe("greedy voxel meshing", () => {
-  it("packs material and light nibbles in the architecture layout", () => {
-    expect(packMaterialLight(0xabc, 0x1234)).toBe(0x0432_1abc);
+  it("packs the light nibbles in the architecture layout", () => {
+    // The low twelve bits used to carry a texture layer and are now unused;
+    // albedo travels in attr2 since the renderer has no textures.
+    expect(packMaterialLight(0x1234)).toBe(0x0432_1000);
   });
 
   it("emits only the six visible faces of adjacent blocks", () => {

@@ -5,8 +5,8 @@ import type { BlockRegistry, ChunkPos } from "../../sim/world/types";
 import { chunkKey, VoxelWorld, worldToChunk } from "../../sim/world/world";
 import { MeshWorkerPool } from "../../workers/MeshWorkerPool";
 import { ChunkCuller, type CullableChunk, type CullingStats } from "../culling/ChunkCuller";
-import { BlockMaterialSet, geometryFromPackedMesh } from "../materials/BlockMaterial";
-import { buildMeshingInput, meshDefinitionsFromRegistry } from "../meshing/neighborhood";
+import { BlockMaterialSet, geometryFromPackedMesh, meshDefinitionsFromRegistry } from "../materials/BlockMaterial";
+import { buildMeshingInput } from "../meshing/neighborhood";
 import { RENDER_GROUPS, type BlockMeshDef, type MeshingResult } from "../meshing/types";
 
 export interface ChunkLoader {

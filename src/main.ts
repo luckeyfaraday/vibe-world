@@ -1,11 +1,7 @@
 import * as THREE from "three";
 import { CHUNK_SIZE, SEA_LEVEL, VOXELS_PER_METRE, WORLD_EXTENT } from "@sim/world/constants";
 import { VoxelWorld } from "@sim/world/world";
-import {
-  BlockMaterialSet,
-  loadBlockTextureArray,
-  meshDefinitionsFromManifest,
-} from "@render/materials/BlockMaterial";
+import { BlockMaterialSet, meshDefinitionsFromRegistry } from "@render/materials/BlockMaterial";
 import { ChunkStreamer } from "@render/streaming/ChunkStreamer";
 import { WORLDGEN_BLOCKS, WorldgenChunkLoader, alphaRegionGraph, terrainHeight } from "@worldgen/index";
 import { MeshWorkerPool } from "./workers/MeshWorkerPool";
@@ -90,7 +86,7 @@ if (!canvas) {
   surfaceBootFailure(error);
   throw error;
 }
-if (boot) boot.textContent = "Loading generated block textures…";
+if (boot) boot.textContent = "Starting…";
 
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
@@ -111,15 +107,8 @@ camera.rotation.order = "YXZ";
 let yaw = -Math.PI * 0.5;
 let pitch = -0.28;
 
-const { texture, manifest } = await loadBlockTextureArray(
-  `${import.meta.env.BASE_URL}textures/blocks/manifest.json`,
-  renderer.capabilities.getMaxAnisotropy(),
-).catch((error: unknown) => {
-  surfaceBootFailure(error);
-  throw error;
-});
 const world = new VoxelWorld(WORLD_SEED, WORLDGEN_BLOCKS);
-const materials = new BlockMaterialSet(texture);
+const materials = new BlockMaterialSet();
 // Ambient is the sky, and in the references the sky is doing most of the work:
 // no face there reads as black, and vertical surfaces stay clearly coloured.
 // A dim ambient plus a strong sun gives the opposite — every side face collapses
@@ -141,7 +130,7 @@ const streamer = new ChunkStreamer(world, WORLDGEN_BLOCKS, scene, materials, mes
   meshesPerFrame: 3,
   uploadsPerFrame: 4,
   uploadBudgetMs: 3,
-  definitions: meshDefinitionsFromManifest(WORLDGEN_BLOCKS, manifest),
+  definitions: meshDefinitionsFromRegistry(WORLDGEN_BLOCKS),
   // The streamer only reports unrecovered failures — permanent rejections or
   // transient retries that exhausted their budget. Recovered transient errors
   // never reach this handler, so they cannot leave a sticky capture-blocking

@@ -11,7 +11,8 @@ function input(): MeshingInput {
     tables: {
       opaque: new Uint8Array(1),
       group: new Uint8Array(1),
-      textureLayers: new Uint16Array(6),
+      color: new Uint8Array(3),
+      colorJitter: new Uint8Array(1),
     },
   };
 }
@@ -20,6 +21,7 @@ function result(position: MeshingInput["position"]): MeshingResult {
   const group = (): PackedMeshGroup => ({
     attr0: new ArrayBuffer(0),
     attr1: new ArrayBuffer(0),
+    attr2: new ArrayBuffer(0),
     indices: new ArrayBuffer(0),
     vertexCount: 0,
     indexCount: 0,

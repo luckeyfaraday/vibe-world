@@ -22,6 +22,7 @@ function emptyMesh(position: MeshingInput["position"]): MeshingResult {
   const group = (): PackedMeshGroup => ({
     attr0: new ArrayBuffer(0),
     attr1: new ArrayBuffer(0),
+    attr2: new ArrayBuffer(0),
     indices: new ArrayBuffer(0),
     vertexCount: 0,
     indexCount: 0,

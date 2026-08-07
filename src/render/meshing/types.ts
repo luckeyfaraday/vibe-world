@@ -19,8 +19,13 @@ export interface BlockMeshDef {
   readonly id: BlockId;
   readonly opaque: boolean;
   readonly group: RenderGroup;
-  /** Texture array layers in +x, -x, +y, -y, +z, -z order. */
-  readonly textureLayers: readonly [number, number, number, number, number, number];
+  /**
+   * Base sRGB 0-255. The renderer has no textures: a voxel's albedo is this
+   * colour, shaded per 2x2x2 cell (see materials/palette.ts).
+   */
+  readonly color: readonly [number, number, number];
+  /** Peak-to-peak brightness spread across the shades, as a fraction of base. */
+  readonly colorJitter: number;
 }
 
 export interface MeshingTables {
@@ -28,8 +33,10 @@ export interface MeshingTables {
   readonly opaque: Uint8Array;
   /** Index into RENDER_GROUPS. Indexed by BlockId. */
   readonly group: Uint8Array;
-  /** Six texture layers per BlockId. */
-  readonly textureLayers: Uint16Array;
+  /** Three sRGB channels per BlockId. */
+  readonly color: Uint8Array;
+  /** Jitter fraction per BlockId, quantised to 1/255. */
+  readonly colorJitter: Uint8Array;
 }
 
 export interface MeshingInput {
@@ -43,8 +50,10 @@ export interface MeshingInput {
 export interface PackedMeshGroup {
   /** Packed position/normal/AO/corner words, one uint32 per vertex. */
   readonly attr0: ArrayBuffer;
-  /** Packed texture-layer/light words, one uint32 per vertex. */
+  /** Packed light words, one uint32 per vertex. */
   readonly attr1: ArrayBuffer;
+  /** Packed sRGB albedo, one uint32 per vertex. */
+  readonly attr2: ArrayBuffer;
   readonly indices: ArrayBuffer;
   readonly vertexCount: number;
   readonly indexCount: number;
@@ -66,13 +75,15 @@ export function createMeshingTables(definitions: readonly BlockMeshDef[]): Meshi
   for (const definition of definitions) maxId = Math.max(maxId, definition.id);
   const opaque = new Uint8Array(maxId + 1);
   const group = new Uint8Array(maxId + 1);
-  const textureLayers = new Uint16Array((maxId + 1) * 6);
+  const color = new Uint8Array((maxId + 1) * 3);
+  const colorJitter = new Uint8Array(maxId + 1);
   for (const definition of definitions) {
     opaque[definition.id] = definition.opaque ? 1 : 0;
     group[definition.id] = Math.max(0, RENDER_GROUPS.indexOf(definition.group));
-    for (let face = 0; face < 6; face += 1) {
-      textureLayers[definition.id * 6 + face] = definition.textureLayers[face] ?? 0;
-    }
+    color[definition.id * 3] = definition.color[0] ?? 0;
+    color[definition.id * 3 + 1] = definition.color[1] ?? 0;
+    color[definition.id * 3 + 2] = definition.color[2] ?? 0;
+    colorJitter[definition.id] = Math.round(Math.max(0, Math.min(1, definition.colorJitter)) * 255);
   }
-  return { opaque, group, textureLayers };
+  return { opaque, group, color, colorJitter };
 }

@@ -15,16 +15,25 @@ export function packVertex(
     | ((corner & 0x3) << 23)) >>> 0;
 }
 
-export function packMaterialLight(textureLayer: number, light: number): number {
+/**
+ * Light only. The low twelve bits used to carry a texture-array layer; the
+ * renderer has no textures now, so albedo travels in its own attribute and
+ * these bits are free.
+ */
+export function packMaterialLight(light: number): number {
   const skylight = (light >>> 12) & 0xf;
   const red = (light >>> 8) & 0xf;
   const green = (light >>> 4) & 0xf;
   const blue = light & 0xf;
-  return ((textureLayer & 0xfff)
-    | (skylight << 12)
+  return ((skylight << 12)
     | (red << 16)
     | (green << 20)
     | (blue << 24)) >>> 0;
+}
+
+/** sRGB albedo, one byte per channel. */
+export function packColor(r: number, g: number, b: number): number {
+  return (((r & 0xff) << 16) | ((g & 0xff) << 8) | (b & 0xff)) >>> 0;
 }
 
 export interface UnpackedVertex {

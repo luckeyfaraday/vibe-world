@@ -1,6 +1,7 @@
 import { AIR } from "../../sim/world/types";
 import { CHUNK_SIZE, CHUNK_VOLUME } from "../../sim/world/constants";
-import { packMaterialLight, packVertex } from "./packing";
+import { packColor, packMaterialLight, packVertex } from "./packing";
+import { SHADE_COUNT, shadeIndexAt } from "../materials/palette";
 import {
   FaceDirection,
   PADDED_CHUNK_SIZE,
@@ -24,7 +25,7 @@ interface FaceConfig {
 interface MaskCell {
   readonly key: string;
   readonly group: number;
-  readonly layer: number;
+  readonly color: number;
   readonly light: number;
   readonly ao: readonly [number, number, number, number];
 }
@@ -32,7 +33,25 @@ interface MaskCell {
 interface GroupBuilder {
   readonly attr0: number[];
   readonly attr1: number[];
+  readonly attr2: number[];
   readonly indices: number[];
+}
+
+/**
+ * Albedo for one voxel: the block's base colour, brightened or darkened by the
+ * shade of the 2x2x2 cell it sits in. Coherent by cell rather than per voxel so
+ * that greedy runs still merge — see materials/palette.ts.
+ */
+function voxelColor(input: MeshingInput, id: number, worldX: number, worldY: number, worldZ: number): number {
+  const base = input.tables.color;
+  const jitter = (input.tables.colorJitter[id] ?? 0) / 255;
+  const shade = shadeIndexAt(worldX, worldY, worldZ);
+  const scale = 1 + (shade / (SHADE_COUNT - 1) - 0.5) * jitter;
+  const channel = (offset: number): number => {
+    const value = Math.round((base[id * 3 + offset] ?? 0) * scale);
+    return value < 0 ? 0 : value > 255 ? 255 : value;
+  };
+  return packColor(channel(0), channel(1), channel(2));
 }
 
 const FACE_CONFIGS: readonly FaceConfig[] = [
@@ -93,10 +112,21 @@ function buildCell(input: MeshingInput, face: FaceDirection, d: number, u: numbe
     vertexAo(input, block, config, 1, 1),
     vertexAo(input, block, config, -1, 1),
   ];
-  const layer = input.tables.textureLayers[id * 6 + face] ?? 0;
   const group = input.tables.group[id] ?? 0;
   const light = sample(input.light, block[0], block[1], block[2]);
-  return { key: `${id}/${layer}/${group}/${light}/${ao.join("")}`, group, layer, light, ao };
+  // Padded neighbourhood coordinates are offset by one from the chunk's own
+  // local space, and the shade has to be keyed to the *world* voxel so it does
+  // not shift when a chunk boundary moves.
+  const color = voxelColor(
+    input,
+    id,
+    input.position.cx * CHUNK_SIZE + block[0],
+    input.position.cy * CHUNK_SIZE + block[1],
+    input.position.cz * CHUNK_SIZE + block[2],
+  );
+  // Colour joins the merge key: two voxels of the same block in different shade
+  // cells must not be merged into one quad, or the mottling disappears.
+  return { key: `${id}/${color}/${group}/${light}/${ao.join("")}`, group, color, light, ao };
 }
 
 function sameCell(left: MaskCell | null, right: MaskCell | null): boolean {
@@ -130,7 +160,8 @@ function emitQuad(
     const position = positions[corner];
     if (!position) continue;
     builder.attr0.push(packVertex(position[0], position[1], position[2], face, cell.ao[corner] ?? 0, corner));
-    builder.attr1.push(packMaterialLight(cell.layer, cell.light));
+    builder.attr1.push(packMaterialLight(cell.light));
+    builder.attr2.push(cell.color);
   }
   // Choose the diagonal using AO sums to avoid a bright interpolation seam.
   if ((cell.ao[0] ?? 0) + (cell.ao[2] ?? 0) > (cell.ao[1] ?? 0) + (cell.ao[3] ?? 0)) {
@@ -143,10 +174,12 @@ function emitQuad(
 function finishGroup(builder: GroupBuilder): PackedMeshGroup {
   const attr0 = new Uint32Array(builder.attr0);
   const attr1 = new Uint32Array(builder.attr1);
+  const attr2 = new Uint32Array(builder.attr2);
   const indices = new Uint32Array(builder.indices);
   return {
     attr0: attr0.buffer,
     attr1: attr1.buffer,
+    attr2: attr2.buffer,
     indices: indices.buffer,
     vertexCount: attr0.length,
     indexCount: indices.length,
@@ -163,7 +196,7 @@ function uniformFastMesh(input: MeshingInput): MeshingResult | null {
       }
     }
   }
-  const empty = (): GroupBuilder => ({ attr0: [], attr1: [], indices: [] });
+  const empty = (): GroupBuilder => ({ attr0: [], attr1: [], attr2: [], indices: [] });
   const builders: GroupBuilder[] = RENDER_GROUPS.map(empty);
   if (firstBlock === AIR) {
     const groups = builders.map(finishGroup);
@@ -196,11 +229,16 @@ function uniformFastMesh(input: MeshingInput): MeshingResult | null {
     }
     if (fullyHidden) continue;
     if (!cleanExterior) return null;
-    const layer = input.tables.textureLayers[firstBlock * 6 + face] ?? 0;
     const cell: MaskCell = {
       key: "uniform",
       group,
-      layer,
+      color: voxelColor(
+        input,
+        firstBlock,
+        input.position.cx * CHUNK_SIZE,
+        input.position.cy * CHUNK_SIZE,
+        input.position.cz * CHUNK_SIZE,
+      ),
       light: firstLight,
       ao: [0, 0, 0, 0],
     };
@@ -222,7 +260,7 @@ export function meshSubChunk(input: MeshingInput): MeshingResult {
   }
   const fastResult = uniformFastMesh(input);
   if (fastResult) return fastResult;
-  const builders: GroupBuilder[] = RENDER_GROUPS.map(() => ({ attr0: [], attr1: [], indices: [] }));
+  const builders: GroupBuilder[] = RENDER_GROUPS.map(() => ({ attr0: [], attr1: [], attr2: [], indices: [] }));
   const mask: (MaskCell | null)[] = new Array(CHUNK_SIZE * CHUNK_SIZE).fill(null);
 
   for (let face = 0; face < 6; face += 1) {

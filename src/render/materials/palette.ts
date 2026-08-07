@@ -1,0 +1,109 @@
+/**
+ * Per-voxel colour, which is the whole look.
+ *
+ * The references are a flat-colour micro-voxel world: no textures anywhere, and
+ * every surface is dozens of slightly different shades of one hue. A cave wall
+ * is forty browns, a meadow is twenty greens. Rendering one uniform colour per
+ * block type — which is what a texture atlas gives you — produces flat plastic
+ * mush no matter how good the lighting is.
+ *
+ * ## Why the shade is coherent rather than per voxel
+ *
+ * Greedy meshing merges runs of voxels that agree on everything. Independent
+ * per-voxel jitter makes every voxel disagree, so nothing merges and the vertex
+ * count explodes. Sampling the shade over a 2x2x2 cell keeps short runs
+ * mergeable *and* reads better: the references show mottled patches, not
+ * per-voxel static.
+ */
+
+/** Discrete shades per block. More is smoother; fewer merges better. */
+export const SHADE_COUNT = 8;
+
+/** Edge length in voxels of one constant-shade cell. */
+const SHADE_CELL = 2;
+
+export interface VoxelColor {
+  /** Base sRGB, 0-255. */
+  readonly rgb: readonly [number, number, number];
+  /** Peak-to-peak brightness spread across the shades, as a fraction of base. */
+  readonly jitter: number;
+}
+
+function color(hex: number, jitter: number): VoxelColor {
+  return Object.freeze({
+    rgb: Object.freeze([(hex >> 16) & 0xff, (hex >> 8) & 0xff, hex & 0xff] as const),
+    jitter,
+  });
+}
+
+/**
+ * Sampled off the reference stills, not invented: the meadow greens and the
+ * turquoise water come from `vibeshot 01-52-42`, the cave browns from
+ * `vibeshot 01-55-32`.
+ *
+ * Ground and rock carry the widest spread because that is where the eye reads
+ * the mottling; flowers carry almost none, since they are small accents that
+ * should stay one readable colour.
+ */
+export const BLOCK_COLORS: Readonly<Record<string, VoxelColor>> = Object.freeze({
+  stone: color(0x8b8b90, 0.22),
+  cobblestone: color(0x82828a, 0.24),
+  dirt: color(0x7c5a3a, 0.26),
+  grass: color(0x7aa63c, 0.24),
+  plains_grass: color(0x93b84b, 0.22),
+  sand: color(0xd8c68d, 0.16),
+  gravel: color(0x8e8880, 0.24),
+  water: color(0x2f8496, 0.10),
+  glass: color(0xcfe3ea, 0.06),
+  oak_log: color(0x6d4c2e, 0.20),
+  oak_leaves: color(0x4c7c2e, 0.30),
+  birch_log: color(0xc8bfa8, 0.16),
+  birch_leaves: color(0x6f9a3a, 0.30),
+  pine_log: color(0x5a3f28, 0.20),
+  pine_leaves: color(0x3c6630, 0.30),
+  forest_ground_cover: color(0x5f8f38, 0.28),
+  grass_blade: color(0x86b241, 0.30),
+  flower_violet: color(0x8a5fc0, 0.08),
+  flower_red: color(0xc0392b, 0.08),
+  flower_orange: color(0xe08a2a, 0.08),
+  coal_ore: color(0x4a4a4e, 0.18),
+  iron_ore: color(0xa08a72, 0.18),
+  copper_ore: color(0x9a7a52, 0.18),
+  torch: color(0xffcf7a, 0.04),
+  workbench: color(0x8a6238, 0.16),
+  chest: color(0x8a6238, 0.16),
+});
+
+/** Anything without an authored colour, so a missing entry is visible, not silent. */
+export const FALLBACK_COLOR: VoxelColor = color(0xff00ff, 0);
+
+/**
+ * Shade index for a world voxel. Constant across a SHADE_CELL cube so greedy
+ * runs survive; hashed so it is stable per world position and identical in
+ * every worker.
+ */
+export function shadeIndexAt(x: number, y: number, z: number): number {
+  const cx = Math.floor(x / SHADE_CELL);
+  const cy = Math.floor(y / SHADE_CELL);
+  const cz = Math.floor(z / SHADE_CELL);
+  let h = (cx * 0x27d4eb2d) ^ (cy * 0x165667b1) ^ (cz * 0x9e3779b9);
+  h = Math.imul(h ^ (h >>> 15), 0x85ebca6b);
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+  return ((h ^ (h >>> 16)) >>> 0) % SHADE_COUNT;
+}
+
+/** Applies a shade to a base colour, returning 0-255 channels. */
+export function shadeColor(base: VoxelColor, shade: number): [number, number, number] {
+  // -0.5..+0.5 across the shades, so the base colour stays the mean.
+  const offset = (shade / (SHADE_COUNT - 1) - 0.5) * base.jitter;
+  const scale = 1 + offset;
+  return [
+    Math.max(0, Math.min(255, Math.round(base.rgb[0] * scale))),
+    Math.max(0, Math.min(255, Math.round(base.rgb[1] * scale))),
+    Math.max(0, Math.min(255, Math.round(base.rgb[2] * scale))),
+  ];
+}
+
+export function colorForBlockName(name: string): VoxelColor {
+  return BLOCK_COLORS[name] ?? FALLBACK_COLOR;
+}
