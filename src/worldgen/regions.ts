@@ -1,4 +1,4 @@
-import { REGION_BLEND_WIDTH, REGION_CELL_SIZE, WORLD_EXTENT } from "./constants";
+import { REGION_BLEND_WIDTH, REGION_CELL_SIZE, WORLD_EXTENT, voxels } from "./constants";
 import { hash32, hashFloat } from "./random";
 import type {
   BiomeId,
@@ -22,7 +22,7 @@ function freezeBiomeDefinition(definition: RegionBiomeDefinition): RegionBiomeDe
 /** The shipped Alpha selection. The graph algorithm has no Alpha-specific branches. */
 export const ALPHA_REGION_SET: RegionSetDefinition = Object.freeze({
   id: "alpha",
-  coastDistance: 150,
+  coastDistance: voxels(150),
   coast: freezeBiomeDefinition({
     biome: "coast",
     weight: 1,
@@ -107,9 +107,10 @@ function createSites(
     const angleBucket = hash32(seed ^ 0x2f6e2b1, regionId, index) & 7;
     const directions = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]] as const;
     const direction = directions[angleBucket] ?? directions[0];
-    const distance = 12 + Math.floor(hashFloat(seed ^ 0xa511e9b3, regionId, index) * 17);
-    const x = Math.max(8, Math.min(WORLD_EXTENT - 9, Math.round(centerX + direction[0] * distance)));
-    const z = Math.max(8, Math.min(WORLD_EXTENT - 9, Math.round(centerZ + direction[1] * distance)));
+    const distance = voxels(12) + Math.floor(hashFloat(seed ^ 0xa511e9b3, regionId, index) * voxels(17));
+    const margin = voxels(8);
+    const x = Math.max(margin, Math.min(WORLD_EXTENT - margin - 1, Math.round(centerX + direction[0] * distance)));
+    const z = Math.max(margin, Math.min(WORLD_EXTENT - margin - 1, Math.round(centerZ + direction[1] * distance)));
     const choice: SiteChoice = weightedChoice(hash32(seed ^ 0x335ea8af, regionId, index), definition.sites);
     sites.push(Object.freeze({
       id: hash32(seed ^ 0x6d2b79f5, regionId, index),

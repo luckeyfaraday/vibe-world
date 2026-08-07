@@ -8,8 +8,21 @@ export const WORLDGEN_BLOCK_ID = Object.freeze({
   oakLog: 8,
   oakLeaves: 9,
   forestGroundCover: 10,
+  grassBlade: 11,
+  flowerViolet: 12,
+  flowerRed: 13,
+  flowerOrange: 14,
 } as const);
 
+/**
+ * `opaque` here means "hides the face behind it", which at micro-voxel scale is
+ * true of every vegetation block: a leaf is a solid flat-coloured 12.5 cm cube,
+ * not an alpha cutout. Marking crowns opaque is what lets greedy meshing drop
+ * the interior of a hundred-thousand-voxel canopy.
+ *
+ * `solid` stays false for grass, flowers and leaves so the player walks
+ * *into* ground cover rather than onto it (docs/ART-DIRECTION.md §1.4).
+ */
 const NATURAL_BLOCKS: readonly BlockDef[] = Object.freeze([
   Object.freeze({
     id: WORLDGEN_BLOCK_ID.sand,
@@ -41,8 +54,8 @@ const NATURAL_BLOCKS: readonly BlockDef[] = Object.freeze([
   Object.freeze({
     id: WORLDGEN_BLOCK_ID.oakLeaves,
     name: "oak_leaves",
-    solid: true,
-    opaque: false,
+    solid: false,
+    opaque: true,
     hardness: 0.2,
     toolTier: 0,
     emission: 0,
@@ -51,7 +64,43 @@ const NATURAL_BLOCKS: readonly BlockDef[] = Object.freeze([
     id: WORLDGEN_BLOCK_ID.forestGroundCover,
     name: "forest_ground_cover",
     solid: false,
-    opaque: false,
+    opaque: true,
+    hardness: 0.1,
+    toolTier: 0,
+    emission: 0,
+  }),
+  Object.freeze({
+    id: WORLDGEN_BLOCK_ID.grassBlade,
+    name: "grass_blade",
+    solid: false,
+    opaque: true,
+    hardness: 0.1,
+    toolTier: 0,
+    emission: 0,
+  }),
+  Object.freeze({
+    id: WORLDGEN_BLOCK_ID.flowerViolet,
+    name: "flower_violet",
+    solid: false,
+    opaque: true,
+    hardness: 0.1,
+    toolTier: 0,
+    emission: 0,
+  }),
+  Object.freeze({
+    id: WORLDGEN_BLOCK_ID.flowerRed,
+    name: "flower_red",
+    solid: false,
+    opaque: true,
+    hardness: 0.1,
+    toolTier: 0,
+    emission: 0,
+  }),
+  Object.freeze({
+    id: WORLDGEN_BLOCK_ID.flowerOrange,
+    name: "flower_orange",
+    solid: false,
+    opaque: true,
     hardness: 0.1,
     toolTier: 0,
     emission: 0,

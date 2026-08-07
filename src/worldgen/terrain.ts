@@ -1,4 +1,12 @@
-import { COAST_BLEND_END, EDGE_CLIFF_THICKNESS, OCEAN_SHELF_WIDTH, SEA_LEVEL, WORLD_EXTENT } from "./constants";
+import { VOXELS_PER_METRE, WORLD_HEIGHT } from "../sim/world/constants";
+import {
+  COAST_BLEND_END,
+  EDGE_CLIFF_THICKNESS,
+  OCEAN_SHELF_WIDTH,
+  SEA_LEVEL,
+  WORLD_EXTENT,
+  voxels,
+} from "./constants";
 import { alphaRegionGraph, biomeWeightsAt, regionAt } from "./regions";
 import { fractalNoise2, smoothstep, valueNoise2 } from "./random";
 import type { BiomeId, RegionGraph, TerrainSample } from "./types";
@@ -9,25 +17,54 @@ interface TerrainProfile {
   readonly detail: number;
 }
 
-function profile(base: number, relief: number, detail: number): TerrainProfile {
-  return Object.freeze({ base, relief, detail });
+/**
+ * Profiles are authored in **metres above sea level**; heights are stored in
+ * voxels. Anchoring to `SEA_LEVEL` rather than to y=0 is what keeps a beach a
+ * beach across the micro-voxel rescale — the constant moved from 62 m to 64 m,
+ * and an absolute base would have put the whole coast under water.
+ */
+function profile(baseMetres: number, reliefMetres: number, detailMetres: number): TerrainProfile {
+  return Object.freeze({
+    base: SEA_LEVEL + baseMetres * VOXELS_PER_METRE,
+    relief: reliefMetres * VOXELS_PER_METRE,
+    detail: detailMetres * VOXELS_PER_METRE,
+  });
 }
 
 /** Deeply immutable profiles for the full biome vocabulary; Alpha selects three. */
 export const BIOME_TERRAIN: Readonly<Record<BiomeId, TerrainProfile>> = Object.freeze({
-  forest: profile(70, 9, 2.5),
-  plains: profile(67, 4, 1.5),
-  coast: profile(63, 3, 1),
-  mountains: profile(91, 28, 5),
-  swamp: profile(64, 2, 1),
-  desert: profile(70, 8, 3),
-  tundra: profile(72, 7, 2),
-  badlands: profile(78, 16, 4),
-  volcanic: profile(84, 23, 5),
-  highlands: profile(82, 18, 4),
-  marsh: profile(64, 2, 0.8),
-  "ancient-woods": profile(73, 12, 3),
+  forest: profile(8, 9, 2.5),
+  plains: profile(5, 4, 1.5),
+  coast: profile(1, 3, 1),
+  mountains: profile(29, 28, 5),
+  swamp: profile(2, 2, 1),
+  desert: profile(8, 8, 3),
+  tundra: profile(10, 7, 2),
+  badlands: profile(16, 16, 4),
+  volcanic: profile(22, 23, 5),
+  highlands: profile(20, 18, 4),
+  marsh: profile(2, 2, 0.8),
+  "ancient-woods": profile(11, 12, 3),
 });
+
+/** Noise is sampled in metres so wavelengths survive the micro-voxel rescale. */
+function metres(value: number): number {
+  return value / VOXELS_PER_METRE;
+}
+
+/** Where the shelf meets the shore: one metre under water, as before the rescale. */
+const SHORE_HEIGHT = SEA_LEVEL - voxels(1);
+/** Deepest point of the ocean shelf, at the world's outer edge. */
+const SHELF_FLOOR = SEA_LEVEL - voxels(27);
+
+/** Highest and lowest surface the natural (non-cliff) generator can produce. */
+export const MAX_NATURAL_HEIGHT = Math.ceil(
+  Math.max(...Object.values(BIOME_TERRAIN).map(({ base, relief, detail }) => base + relief + detail)),
+);
+export const MIN_NATURAL_HEIGHT = Math.floor(Math.min(
+  SHELF_FLOOR,
+  ...Object.values(BIOME_TERRAIN).map(({ base, relief, detail }) => base - relief - detail),
+));
 
 function clampWorldCoordinate(value: number): number {
   return Math.max(0, Math.min(WORLD_EXTENT - 1, value));
@@ -38,8 +75,8 @@ export function distanceFromWorldEdge(x: number, z: number): number {
 }
 
 function inlandHeight(seed: number, x: number, z: number, graph: RegionGraph): number {
-  const broad = fractalNoise2(seed ^ 0x73a53f19, x, z);
-  const detail = valueNoise2(seed ^ 0x13d4a7c5, x / 19, z / 19);
+  const broad = fractalNoise2(seed ^ 0x73a53f19, metres(x), metres(z));
+  const detail = valueNoise2(seed ^ 0x13d4a7c5, metres(x) / 19, metres(z) / 19);
   let height = 0;
   for (const { biome, weight } of biomeWeightsAt(graph, x, z)) {
     const profile = BIOME_TERRAIN[biome];
@@ -58,17 +95,17 @@ export function sampleTerrain(seed: number, x: number, z: number, graph = alphaR
   const edgeCliff = edgeDistance < EDGE_CLIFF_THICKNESS;
   let continuousHeight: number;
   if (edgeCliff) {
-    continuousHeight = 255;
+    continuousHeight = WORLD_HEIGHT - 1;
   } else if (edgeDistance < OCEAN_SHELF_WIDTH) {
-    const shelfNoise = valueNoise2(seed ^ 0x61c88647, worldX / 32, worldZ / 32) * 1.5;
-    continuousHeight = 35 + edgeDistance * (26 / OCEAN_SHELF_WIDTH) + shelfNoise;
+    const shelfNoise = valueNoise2(seed ^ 0x61c88647, metres(worldX) / 32, metres(worldZ) / 32) * voxels(1.5);
+    continuousHeight = SHELF_FLOOR + edgeDistance * ((SHORE_HEIGHT - SHELF_FLOOR) / OCEAN_SHELF_WIDTH) + shelfNoise;
   } else {
     const inland = inlandHeight(seed, worldX, worldZ, graph);
     const coastAmount = smoothstep(OCEAN_SHELF_WIDTH, COAST_BLEND_END, edgeDistance);
-    continuousHeight = 61 + (inland - 61) * coastAmount;
+    continuousHeight = SHORE_HEIGHT + (inland - SHORE_HEIGHT) * coastAmount;
   }
   return Object.freeze({
-    height: Math.max(1, Math.min(255, Math.round(continuousHeight))),
+    height: Math.max(1, Math.min(WORLD_HEIGHT - 1, Math.round(continuousHeight))),
     biome: edgeDistance < COAST_BLEND_END ? "coast" : nearest.biome,
     biomeWeights: weights,
     edgeDistance,
