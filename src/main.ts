@@ -1,13 +1,53 @@
 import * as THREE from "three";
-import { CHUNK_SIZE, WORLD_EXTENT } from "@sim/world/constants";
-import { DEFAULT_BLOCKS } from "@sim/world/registry";
+import { CHUNK_SIZE, SEA_LEVEL, WORLD_EXTENT } from "@sim/world/constants";
 import { VoxelWorld } from "@sim/world/world";
-import { BlockMaterialSet, createBlockTexture } from "@render/materials/BlockMaterial";
-import { ChunkStreamer, LayeredChunkLoader } from "@render/streaming/ChunkStreamer";
+import {
+  BlockMaterialSet,
+  loadBlockTextureArray,
+  meshDefinitionsFromManifest,
+} from "@render/materials/BlockMaterial";
+import { ChunkStreamer } from "@render/streaming/ChunkStreamer";
+import { WORLDGEN_BLOCKS, WorldgenChunkLoader, alphaRegionGraph, terrainHeight } from "@worldgen/index";
 import { MeshWorkerPool } from "./workers/MeshWorkerPool";
 
+const WORLD_SEED = 0x51be_2026;
+const STREAM_RADIUS = 12;
+const SKY_COLOR = new THREE.Color(0x92b8d8);
+
+const boot = document.querySelector<HTMLElement>("#boot");
+let bootFailure: string | null = null;
+
+function failureMessage(reason: unknown): string {
+  if (reason instanceof Error) return reason.message;
+  if (typeof reason === "string") return reason;
+  return "unknown startup failure";
+}
+
+function surfaceBootFailure(reason: unknown): void {
+  const message = failureMessage(reason);
+  bootFailure = `World failed to start · ${message}`;
+  document.documentElement.dataset["boot"] = "failed";
+  document.documentElement.dataset["bootError"] = message;
+  if (boot) {
+    boot.textContent = bootFailure;
+    boot.style.color = "#fff2e8";
+    boot.style.borderColor = "rgb(255 117 84 / 78%)";
+    boot.style.background = "rgb(91 17 10 / 92%)";
+    boot.style.whiteSpace = "normal";
+    boot.style.maxWidth = "min(760px, calc(100vw - 48px))";
+  }
+  console.error("Vibe World startup failure", reason);
+}
+
+window.addEventListener("error", (event) => surfaceBootFailure(event.error ?? event.message));
+window.addEventListener("unhandledrejection", (event) => surfaceBootFailure(event.reason));
 const canvas = document.querySelector<HTMLCanvasElement>("#game");
-if (!canvas) throw new Error("missing #game canvas");
+if (!canvas) {
+  const error = new Error("missing #game canvas");
+  surfaceBootFailure(error);
+  throw error;
+}
+if (boot) boot.textContent = "Loading generated block textures…";
 
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
@@ -16,62 +56,50 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.15;
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x92b8d8);
-scene.fog = new THREE.Fog(0x92b8d8, 150, 330);
+scene.background = SKY_COLOR;
+// Keep Three's scene fog in sync for future non-block materials. BlockMaterial
+// performs the same exp2 blend itself because it is a RawShaderMaterial.
+scene.fog = new THREE.FogExp2(SKY_COLOR, 0.006);
 
 const camera = new THREE.PerspectiveCamera(70, 1, 0.1, 700);
 camera.rotation.order = "YXZ";
-camera.position.set(WORLD_EXTENT * 0.5 - 32, 84, WORLD_EXTENT * 0.5);
+camera.position.set(WORLD_EXTENT * 0.5 - 32, 104, WORLD_EXTENT * 0.5);
 let yaw = -Math.PI * 0.5;
-let pitch = -0.22;
+let pitch = -0.28;
 
-function blockTexture(): THREE.DataArrayTexture {
-  const width = 16;
-  const height = 16;
-  const colors = [
-    [255, 0, 255, 0],
-    [112, 118, 125, 255],
-    [117, 78, 48, 255],
-    [83, 145, 60, 255],
-    [179, 217, 231, 150],
-    [48, 119, 185, 185],
-  ] as const;
-  const data = new Uint8Array(width * height * colors.length * 4);
-  for (let layer = 0; layer < colors.length; layer += 1) {
-    const color = colors[layer];
-    if (!color) continue;
-    for (let y = 0; y < height; y += 1) {
-      for (let x = 0; x < width; x += 1) {
-        const offset = (layer * width * height + y * width + x) * 4;
-        const variation = (x + y) % 5 === 0 ? 0.87 : 1;
-        data[offset] = Math.round(color[0] * variation);
-        data[offset + 1] = Math.round(color[1] * variation);
-        data[offset + 2] = Math.round(color[2] * variation);
-        data[offset + 3] = color[3];
-      }
-    }
-  }
-  return createBlockTexture({ data, width, height, layers: colors.length }, renderer.capabilities.getMaxAnisotropy());
-}
-
-const world = new VoxelWorld(0x51be_2026, DEFAULT_BLOCKS);
-const materials = new BlockMaterialSet(blockTexture());
+const { texture, manifest } = await loadBlockTextureArray(
+  `${import.meta.env.BASE_URL}textures/blocks/manifest.json`,
+  renderer.capabilities.getMaxAnisotropy(),
+).catch((error: unknown) => {
+  surfaceBootFailure(error);
+  throw error;
+});
+const world = new VoxelWorld(WORLD_SEED, WORLDGEN_BLOCKS);
+const materials = new BlockMaterialSet(texture);
 materials.setSun(
   new THREE.Vector3(0.45, 0.85, 0.3).normalize(),
-  new THREE.Color(0xfff1cf),
-  new THREE.Color(0x66758d),
+  new THREE.Color(0xffe4b0),
+  new THREE.Color(0x566b83),
 );
-const workers = new MeshWorkerPool();
-const STREAM_RADIUS = 12;
-const streamer = new ChunkStreamer(world, DEFAULT_BLOCKS, scene, materials, workers, new LayeredChunkLoader(), {
+materials.setFog(SKY_COLOR, 0.006, 0.0105);
+const meshWorkers = new MeshWorkerPool();
+const worldgenWorkers = new WorldgenChunkLoader(WORLD_SEED, undefined, 4);
+const streamer = new ChunkStreamer(world, WORLDGEN_BLOCKS, scene, materials, meshWorkers, worldgenWorkers, {
   radius: STREAM_RADIUS,
-  loadsPerFrame: 8,
-  meshesPerFrame: 2,
-  uploadsPerFrame: 3,
+  loadsPerFrame: 12,
+  meshesPerFrame: 3,
+  uploadsPerFrame: 4,
   uploadBudgetMs: 3,
+  definitions: meshDefinitionsFromManifest(WORLDGEN_BLOCKS, manifest),
+  // The streamer only reports unrecovered failures — permanent rejections or
+  // transient retries that exhausted their budget. Recovered transient errors
+  // never reach this handler, so they cannot leave a sticky capture-blocking
+  // bootError behind.
+  onError(error, stage, position): void {
+    surfaceBootFailure(new Error(`${stage} failed at ${position.cx},${position.cy},${position.cz}: ${error.message}`));
+  },
 });
 
-const boot = document.querySelector<HTMLElement>("#boot");
 const keys = new Set<string>();
 window.addEventListener("keydown", (event) => keys.add(event.code));
 window.addEventListener("keyup", (event) => keys.delete(event.code));
@@ -91,6 +119,61 @@ function resize(): void {
 }
 window.addEventListener("resize", resize);
 resize();
+
+interface CameraPose {
+  readonly label: "coast" | "forest" | "plains";
+  readonly position: THREE.Vector3;
+  readonly target: THREE.Vector3;
+}
+
+const graph = alphaRegionGraph(WORLD_SEED);
+const forestSite = graph.regions.find((region) => region.biome === "forest")?.sites[0];
+const plainsSite = graph.regions.find((region) => region.biome === "plains")?.sites[0];
+
+function landscapePose(
+  label: CameraPose["label"],
+  targetX: number,
+  targetZ: number,
+  offsetX: number,
+  offsetZ: number,
+): CameraPose {
+  const targetY = terrainHeight(WORLD_SEED, targetX, targetZ, graph) + 4;
+  return {
+    label,
+    position: new THREE.Vector3(
+      targetX + offsetX,
+      terrainHeight(WORLD_SEED, targetX + offsetX, targetZ + offsetZ, graph) + 38,
+      targetZ + offsetZ,
+    ),
+    target: new THREE.Vector3(targetX, targetY, targetZ),
+  };
+}
+
+const benchmarkPoses: readonly CameraPose[] = [
+  {
+    label: "coast",
+    position: new THREE.Vector3(148, 101, WORLD_EXTENT * 0.5 + 34),
+    target: new THREE.Vector3(45, SEA_LEVEL - 2, WORLD_EXTENT * 0.5),
+  },
+  landscapePose("forest", forestSite?.x ?? 430, forestSite?.z ?? 430, -58, 46),
+  landscapePose("plains", plainsSite?.x ?? 650, plainsSite?.z ?? 590, -64, 42),
+];
+
+function orientToward(target: THREE.Vector3): void {
+  const direction = target.clone().sub(camera.position).normalize();
+  yaw = Math.atan2(-direction.x, -direction.z);
+  pitch = Math.asin(THREE.MathUtils.clamp(direction.y, -1, 1));
+  camera.rotation.set(pitch, yaw, 0);
+}
+
+let benchmarkView: number | null = null;
+let capturePaused = false;
+function applyBenchmarkView(index: number): void {
+  const pose = benchmarkPoses[index];
+  if (!pose) throw new RangeError(`unknown benchmark view ${index}`);
+  camera.position.copy(pose.position);
+  orientToward(pose.target);
+}
 
 const query = new URLSearchParams(location.search);
 const traceMode = query.has("trace");
@@ -114,6 +197,15 @@ interface TraceResult {
   readonly finalLoadedChunks: number;
 }
 
+interface AmbientOcclusionComparison {
+  readonly meanChannelDarkening: number;
+  readonly meanDarkerChannelDelta: number;
+  readonly changedPixelRatio: number;
+  readonly darkerPixelRatio: number;
+  readonly stronglyDarkerPixelRatio: number;
+  readonly sampledPixels: number;
+}
+
 let maximumLoadedChunks = 0;
 
 function percentile(sorted: readonly number[], fraction: number): number {
@@ -123,10 +215,8 @@ function percentile(sorted: readonly number[], fraction: number): number {
 function finishTrace(): void {
   if (traceComplete || frameTimes.length === 0) return;
   traceComplete = true;
-  // The timeout fallback can run before the next animation frame. Force the
-  // final outside-world position and one streaming update so residency is
-  // measured after the complete traverse, not one frame before its endpoint.
   elapsedMs = Math.max(elapsedMs, traceDurationMs);
+  benchmarkView = null;
   moveCamera(0);
   camera.rotation.set(pitch, yaw, 0);
   lastStats = streamer.update(camera);
@@ -154,15 +244,26 @@ function finishTrace(): void {
 
 if (traceMode) window.setTimeout(finishTrace, traceDurationMs + 100);
 
+const flightCurve = new THREE.CatmullRomCurve3(benchmarkPoses.map((pose) => pose.position), false, "catmullrom", 0.25);
+
 function moveCamera(delta: number): void {
+  if (benchmarkView !== null) {
+    applyBenchmarkView(benchmarkView);
+    return;
+  }
   if (traceMode) {
     const progress = Math.min(1, elapsedMs / traceDurationMs);
-    const outsideWorld = (STREAM_RADIUS + 2) * CHUNK_SIZE;
-    camera.position.x = THREE.MathUtils.lerp(-outsideWorld, WORLD_EXTENT + outsideWorld, progress);
-    camera.position.y = 84 + Math.sin(progress * Math.PI * 4) * 12;
-    camera.position.z = WORLD_EXTENT * 0.5 + Math.sin(progress * Math.PI * 2) * 96;
-    yaw = -Math.PI * 0.5;
-    pitch = -0.2;
+    if (progress >= 1) {
+      const outsideWorld = (STREAM_RADIUS + 2) * CHUNK_SIZE;
+      camera.position.set(WORLD_EXTENT + outsideWorld, 92, WORLD_EXTENT * 0.5);
+      yaw = -Math.PI * 0.5;
+      pitch = -0.2;
+      return;
+    }
+    camera.position.copy(flightCurve.getPoint(progress));
+    const tangent = flightCurve.getTangent(Math.min(0.999, progress + 0.002));
+    yaw = Math.atan2(-tangent.x, -tangent.z);
+    pitch = -0.25;
     return;
   }
 
@@ -177,31 +278,131 @@ function moveCamera(delta: number): void {
   if (keys.has("ControlLeft") || keys.has("ControlRight")) camera.position.y -= speed * delta;
 }
 
+function pixels(): Uint8Array {
+  renderer.render(scene, camera);
+  const width = renderer.domElement.width;
+  const height = renderer.domElement.height;
+  const data = new Uint8Array(width * height * 4);
+  renderer.getContext().readPixels(0, 0, width, height, renderer.getContext().RGBA, renderer.getContext().UNSIGNED_BYTE, data);
+  return data;
+}
+
+function compareAmbientOcclusion(): AmbientOcclusionComparison {
+  materials.setAmbientOcclusion(false);
+  const flat = pixels();
+  materials.setAmbientOcclusion(true);
+  const shaded = pixels();
+  let changed = 0;
+  let darker = 0;
+  let darkening = 0;
+  let darkerChannelDelta = 0;
+  let stronglyDarker = 0;
+  let sampled = 0;
+  // Sample every fourth physical pixel; the comparison remains deterministic
+  // while avoiding a long synchronous benchmark-side scan at high DPI.
+  for (let offset = 0; offset < shaded.length; offset += 16) {
+    const flatLuma = (flat[offset] ?? 0) + (flat[offset + 1] ?? 0) + (flat[offset + 2] ?? 0);
+    const shadedLuma = (shaded[offset] ?? 0) + (shaded[offset + 1] ?? 0) + (shaded[offset + 2] ?? 0);
+    const delta = flatLuma - shadedLuma;
+    if (Math.abs(delta) >= 2) changed += 1;
+    if (delta >= 2) {
+      darker += 1;
+      darkerChannelDelta += delta / 3;
+    }
+    if (delta >= 36) stronglyDarker += 1;
+    darkening += delta / 3;
+    sampled += 1;
+  }
+  return {
+    meanChannelDarkening: darkening / Math.max(1, sampled),
+    meanDarkerChannelDelta: darkerChannelDelta / Math.max(1, darker),
+    changedPixelRatio: changed / Math.max(1, sampled),
+    darkerPixelRatio: darker / Math.max(1, sampled),
+    stronglyDarkerPixelRatio: stronglyDarker / Math.max(1, sampled),
+    sampledPixels: sampled,
+  };
+}
+
+const debugRenderer = renderer.getContext().getExtension("WEBGL_debug_renderer_info");
+const gpuRenderer = debugRenderer
+  ? String(renderer.getContext().getParameter(debugRenderer.UNMASKED_RENDERER_WEBGL))
+  : "";
+
+(window as unknown as {
+  __VOXEL_BENCHMARK__: {
+    readonly views: readonly string[];
+    readonly gpuRenderer: string;
+    setView(index: number): void;
+    setAmbientOcclusion(enabled: boolean): void;
+    setCapturePaused(paused: boolean): void;
+    compareAmbientOcclusion(): AmbientOcclusionComparison;
+    state(): object;
+  };
+}).__VOXEL_BENCHMARK__ = {
+  views: benchmarkPoses.map((pose) => pose.label),
+  gpuRenderer,
+  setView(index: number): void {
+    benchmarkView = index;
+    applyBenchmarkView(index);
+    lastStats = streamer.update(camera);
+  },
+  setAmbientOcclusion(enabled: boolean): void {
+    materials.setAmbientOcclusion(enabled);
+    renderer.render(scene, camera);
+  },
+  setCapturePaused(paused: boolean): void {
+    capturePaused = paused;
+  },
+  compareAmbientOcclusion,
+  state(): object {
+    // Recompute visibility for the current camera so readiness never reads a
+    // stale frame's culling stats (e.g. while streaming updates are paused).
+    const stats = streamer.visibility(camera);
+    return {
+      loaded: world.loadedChunkCount,
+      desired: streamer.desiredCount,
+      loading: streamer.loadingCount,
+      queuedLoads: streamer.queuedLoads,
+      queuedMeshes: streamer.queuedMeshes,
+      queuedUploads: streamer.queuedUploads,
+      activeMeshes: meshWorkers.pending,
+      visible: stats.visibleChunks,
+      visibleDrawCalls: stats.visibleDrawCalls,
+      view: benchmarkView,
+      bootError: bootFailure,
+    };
+  },
+};
+
 function frame(): void {
   requestAnimationFrame(frame);
   const rawDelta = clock.getDelta();
   const delta = Math.min(rawDelta, 0.1);
   elapsedMs += rawDelta * 1_000;
-  if (traceMode && rawDelta > 0 && elapsedMs > 250) frameTimes.push(rawDelta * 1_000);
+  if (traceMode && !traceComplete && rawDelta > 0 && elapsedMs > 250) frameTimes.push(rawDelta * 1_000);
   moveCamera(delta);
   camera.rotation.set(pitch, yaw, 0);
-  lastStats = streamer.update(camera);
+  if (!capturePaused) lastStats = streamer.update(camera);
   maximumLoadedChunks = Math.max(maximumLoadedChunks, world.loadedChunkCount);
   renderer.render(scene, camera);
   if (traceMode && elapsedMs >= traceDurationMs) finishTrace();
 
   if (boot && elapsedMs - lastHudUpdate >= 250) {
     lastHudUpdate = elapsedMs;
-    boot.textContent = traceMode
-      ? `30s edge traverse · ${Math.min(100, elapsedMs / traceDurationMs * 100).toFixed(0)}% · chunks ${world.loadedChunkCount}`
-      : `Vibe World · click to fly · WASD / Space / Ctrl · chunks ${world.loadedChunkCount} · visible ${lastStats.visibleChunks}`;
+    if (bootFailure) boot.textContent = bootFailure;
+    else {
+      boot.textContent = traceMode
+        ? `GPU flight · ${Math.min(100, elapsedMs / traceDurationMs * 100).toFixed(0)}% · chunks ${world.loadedChunkCount}`
+        : `Vibe World · click to fly · WASD / Space / Ctrl · chunks ${world.loadedChunkCount} · visible ${lastStats.visibleChunks}`;
+    }
   }
 }
 requestAnimationFrame(frame);
 
 window.addEventListener("beforeunload", () => {
   streamer.dispose();
-  workers.terminate();
+  worldgenWorkers.terminate();
+  meshWorkers.terminate();
   materials.dispose();
   renderer.dispose();
 });

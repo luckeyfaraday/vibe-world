@@ -1,7 +1,9 @@
 import { CHUNK_SIZE, COLUMN_HEIGHT, SEA_LEVEL, WORLD_EXTENT } from "../sim/world/constants";
 import { blockIndex, PaletteSubChunk } from "../sim/world/palette";
 import { CAVE_PASS_CODE, createCaveSampler } from "./caves";
+import { WORLDGEN_BLOCK_ID } from "./blocks";
 import { alphaRegionGraph } from "./regions";
+import { hash32 } from "./random";
 import { placedStructures, stampStructures } from "./structures";
 import { sampleTerrain } from "./terrain";
 
@@ -10,6 +12,9 @@ const STONE = 1;
 const DIRT = 2;
 const GRASS = 3;
 const WATER = 5;
+const SAND = WORLDGEN_BLOCK_ID.sand;
+const PLAINS_GRASS = WORLDGEN_BLOCK_ID.plainsGrass;
+const FOREST_GROUND_COVER = WORLDGEN_BLOCK_ID.forestGroundCover;
 
 function assertChunkCoordinate(cx: number, cy: number, cz: number): void {
   const columns = WORLD_EXTENT / CHUNK_SIZE;
@@ -49,6 +54,9 @@ export function generate(seed: number, cx: number, cy: number, cz: number): Pale
       const worldX = worldMinX + x;
       const worldZ = worldMinZ + z;
       const terrain = sampleTerrain(normalizedSeed, worldX, worldZ, graph);
+      const groundCover = terrain.biome === "forest"
+        && hash32(normalizedSeed ^ 0x4f1b_77a3, worldX, 0, worldZ) % 11 === 0
+        && caveSampler.passAt(worldX, terrain.height, worldZ, terrain.height) !== "entrance";
       const columnIndex = x + z * CHUNK_SIZE;
       surfaces[columnIndex] = terrain.height;
       cliffColumns[columnIndex] = terrain.edgeCliff ? 1 : 0;
@@ -58,11 +66,21 @@ export function generate(seed: number, cx: number, cy: number, cz: number): Pale
         if (terrain.edgeCliff || worldY <= terrain.height) {
           if (terrain.edgeCliff || worldY < terrain.height - 3 || terrain.oceanShelf) block = STONE;
           else if (worldY < terrain.height) block = DIRT;
-          else block = GRASS;
+          else if (terrain.biome === "coast") block = SAND;
+          else block = terrain.biome === "plains" ? PLAINS_GRASS : GRASS;
         } else if (worldY <= SEA_LEVEL) {
           block = WATER;
+        } else if (groundCover && worldY === terrain.height + 1) {
+          block = FOREST_GROUND_COVER;
         }
-        if (block !== AIR) chunk.set(x, y, z, block);
+        if (block !== AIR) {
+          chunk.set(x, y, z, block);
+          // Direct-sky faces receive the sun channel. Deeper faces deliberately
+          // retain ambient-only light so cliff shelves and overhangs read in AO.
+          if (worldY >= terrain.height - 1 || (block === WATER && worldY === SEA_LEVEL)) {
+            chunk.setLight(x, y, z, 0xf000);
+          }
+        }
       }
     }
   }
@@ -83,6 +101,17 @@ export function generate(seed: number, cx: number, cy: number, cz: number): Pale
           || (cavePass !== CAVE_PASS_CODE.solid && protectedBlocks[index] !== 1)) {
           chunk.set(x, y, z, AIR);
         }
+      }
+    }
+  }
+  // Structures are stamped after the terrain pass, so finish direct skylight
+  // here. This keeps canopy and ruin tops under the same warm sun as terrain;
+  // concave areas still receive the renderer's vertex AO contact shading.
+  for (let y = 0; y < CHUNK_SIZE; y += 1) {
+    for (let z = 0; z < CHUNK_SIZE; z += 1) {
+      for (let x = 0; x < CHUNK_SIZE; x += 1) {
+        const surface = surfaces[x + z * CHUNK_SIZE] ?? 0;
+        if (worldMinY + y >= surface - 1 && chunk.get(x, y, z) !== AIR) chunk.setLight(x, y, z, 0xf000);
       }
     }
   }

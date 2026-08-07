@@ -1,6 +1,7 @@
 import { CHUNK_SIZE, WORLD_HEIGHT } from "../sim/world/constants";
 import { blockIndex, PaletteSubChunk } from "../sim/world/palette";
 import { caveEntrances } from "./caves";
+import { WORLDGEN_BLOCK_ID } from "./blocks";
 import { alphaRegionGraph } from "./regions";
 import { terrainHeight } from "./terrain";
 import type { PlacedStructure, RegionGraph, StructureBlock, StructurePrefab } from "./types";
@@ -20,33 +21,46 @@ const WAYSHRINE_BLOCKS: readonly StructureBlock[] = Object.freeze([
   { x: 1, y: 4, z: 3, block: 4 }, { x: 2, y: 4, z: 3, block: 4 }, { x: 3, y: 4, z: 3, block: 4 },
 ].map((block) => Object.freeze(block)));
 
-/*
- * Forest vegetation is authored with the block vocabulary committed by the
- * simulation (dirt trunks and grass-canopy blocks). Keeping this as ordinary
- * prefab data means richer log/leaf materials can replace the ids later
- * without adding a special tree generator or changing the stamping pipeline.
- */
+function forestTree(originX: number, originZ: number, trunkHeight: number): StructureBlock[] {
+  const blocks: StructureBlock[] = [{ x: originX, y: 0, z: originZ, block: 2 }];
+  for (let y = 1; y <= trunkHeight; y += 1) {
+    blocks.push({ x: originX, y, z: originZ, block: WORLDGEN_BLOCK_ID.oakLog });
+  }
+  for (let y = trunkHeight - 2; y <= trunkHeight + 2; y += 1) {
+    const verticalDistance = Math.abs(y - trunkHeight);
+    const radius = verticalDistance === 2 ? 1 : 2;
+    for (let dz = -radius; dz <= radius; dz += 1) {
+      for (let dx = -radius; dx <= radius; dx += 1) {
+        if (Math.abs(dx) + Math.abs(dz) > radius * 2 - Math.max(0, verticalDistance - 1)) continue;
+        if (dx === 0 && dz === 0 && y <= trunkHeight) continue;
+        // Opaque green heartwood is fully enclosed by the alpha-cutout crown.
+        // Besides breaking up large leaf volumes, it prevents distant crowns
+        // from becoming visually hollow through many overlapping cutouts.
+        const enclosed = radius === 2 && Math.abs(dx) <= 1 && Math.abs(dz) <= 1 && verticalDistance <= 1;
+        blocks.push({
+          x: originX + dx,
+          y,
+          z: originZ + dz,
+          block: enclosed ? 3 : WORLDGEN_BLOCK_ID.oakLeaves,
+        });
+      }
+    }
+  }
+  return blocks;
+}
+
 const FOREST_GROVE_BLOCKS: readonly StructureBlock[] = Object.freeze([
-  { x: 2, y: 0, z: 2, block: 2 }, { x: 2, y: 1, z: 2, block: 2 }, { x: 2, y: 2, z: 2, block: 2 }, { x: 2, y: 3, z: 2, block: 2 },
-  { x: 1, y: 3, z: 1, block: 3 }, { x: 2, y: 3, z: 1, block: 3 }, { x: 3, y: 3, z: 1, block: 3 },
-  { x: 1, y: 3, z: 2, block: 3 }, { x: 3, y: 3, z: 2, block: 3 },
-  { x: 1, y: 3, z: 3, block: 3 }, { x: 2, y: 3, z: 3, block: 3 }, { x: 3, y: 3, z: 3, block: 3 },
-  { x: 2, y: 4, z: 1, block: 3 }, { x: 1, y: 4, z: 2, block: 3 }, { x: 2, y: 4, z: 2, block: 3 }, { x: 3, y: 4, z: 2, block: 3 }, { x: 2, y: 4, z: 3, block: 3 },
-  { x: 2, y: 5, z: 2, block: 3 },
-
-  { x: 6, y: 0, z: 3, block: 2 }, { x: 6, y: 1, z: 3, block: 2 }, { x: 6, y: 2, z: 3, block: 2 }, { x: 6, y: 3, z: 3, block: 2 }, { x: 6, y: 4, z: 3, block: 2 },
-  { x: 5, y: 4, z: 2, block: 3 }, { x: 6, y: 4, z: 2, block: 3 }, { x: 7, y: 4, z: 2, block: 3 },
-  { x: 5, y: 4, z: 3, block: 3 }, { x: 7, y: 4, z: 3, block: 3 },
-  { x: 5, y: 4, z: 4, block: 3 }, { x: 6, y: 4, z: 4, block: 3 }, { x: 7, y: 4, z: 4, block: 3 },
-  { x: 6, y: 5, z: 2, block: 3 }, { x: 5, y: 5, z: 3, block: 3 }, { x: 6, y: 5, z: 3, block: 3 }, { x: 7, y: 5, z: 3, block: 3 }, { x: 6, y: 5, z: 4, block: 3 },
-  { x: 6, y: 6, z: 3, block: 3 },
-
-  { x: 4, y: 0, z: 7, block: 2 }, { x: 4, y: 1, z: 7, block: 2 }, { x: 4, y: 2, z: 7, block: 2 }, { x: 4, y: 3, z: 7, block: 2 },
-  { x: 3, y: 3, z: 6, block: 3 }, { x: 4, y: 3, z: 6, block: 3 }, { x: 5, y: 3, z: 6, block: 3 },
-  { x: 3, y: 3, z: 7, block: 3 }, { x: 5, y: 3, z: 7, block: 3 },
-  { x: 3, y: 3, z: 8, block: 3 }, { x: 4, y: 3, z: 8, block: 3 }, { x: 5, y: 3, z: 8, block: 3 },
-  { x: 4, y: 4, z: 6, block: 3 }, { x: 3, y: 4, z: 7, block: 3 }, { x: 4, y: 4, z: 7, block: 3 }, { x: 5, y: 4, z: 7, block: 3 }, { x: 4, y: 4, z: 8, block: 3 },
-  { x: 4, y: 5, z: 7, block: 3 },
+  ...forestTree(3, 3, 6),
+  ...forestTree(12, 4, 7),
+  ...forestTree(7, 12, 6),
+  // Low alpha-cutout shrubs make the authored site read as a grove instead of
+  // three isolated trunks while keeping the floor traversable.
+  ...[[2, 9], [5, 7], [10, 10], [13, 12], [9, 2]].flatMap(([x, z]) => [
+    { x: x!, y: 0, z: z!, block: WORLDGEN_BLOCK_ID.forestGroundCover },
+    { x: x! + 1, y: 0, z: z!, block: WORLDGEN_BLOCK_ID.forestGroundCover },
+    { x: x!, y: 0, z: z! + 1, block: WORLDGEN_BLOCK_ID.forestGroundCover },
+    { x: x!, y: 1, z: z!, block: WORLDGEN_BLOCK_ID.oakLeaves },
+  ]),
 ].map((block) => Object.freeze(block)));
 
 export const STRUCTURE_PREFABS: Readonly<Record<string, StructurePrefab>> = Object.freeze({
@@ -58,7 +72,7 @@ export const STRUCTURE_PREFABS: Readonly<Record<string, StructurePrefab>> = Obje
   }),
   "forest-grove": Object.freeze({
     id: "forest-grove",
-    size: Object.freeze([9, 7, 9] as const),
+    size: Object.freeze([16, 10, 16] as const),
     foundationBlock: 2,
     blocks: FOREST_GROVE_BLOCKS,
   }),

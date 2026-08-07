@@ -11,6 +11,7 @@ import { RENDER_GROUPS, type BlockMeshDef, type MeshingResult } from "../meshing
 
 export interface ChunkLoader {
   load(position: ChunkPos): Promise<PaletteSubChunk> | PaletteSubChunk;
+  cancel?(position: ChunkPos): void;
   unload?(position: ChunkPos, chunk: PaletteSubChunk): void;
 }
 
@@ -21,6 +22,26 @@ export interface ChunkStreamerOptions {
   readonly uploadsPerFrame?: number;
   readonly uploadBudgetMs?: number;
   readonly definitions?: readonly BlockMeshDef[];
+  readonly onError?: (error: Error, stage: "load" | "mesh", position: ChunkPos) => void;
+}
+
+/** Initial attempt plus three transient retries before a load is unrecovered. */
+const MAX_LOAD_ATTEMPTS = 4;
+/** Initial attempt plus two transient retries before a mesh is unrecovered. */
+const MAX_MESH_ATTEMPTS = 3;
+
+/** True when the rejecting layer marked the failure unrecoverable (stopped pool/loader). */
+export function isPermanentChunkError(error: unknown): boolean {
+  return typeof error === "object" && error !== null && (error as { permanent?: unknown }).permanent === true;
+}
+
+/**
+ * The first retry runs on the next update (the streaming contract for quick
+ * transient blips); later retries back off exponentially so a sick loader is
+ * not hammered every frame.
+ */
+function loadBackoffFrames(attempt: number): number {
+  return attempt <= 1 ? 0 : Math.min(2 ** attempt, 16);
 }
 
 interface ResidentChunk extends CullableChunk {
@@ -51,6 +72,7 @@ export class ChunkStreamer {
   private readonly uploadsPerFrame: number;
   private readonly uploadBudgetMs: number;
   private readonly definitions: readonly BlockMeshDef[];
+  private readonly onError: ChunkStreamerOptions["onError"];
   private readonly resident = new Map<string, ResidentChunk>();
   private readonly desired = new Set<string>();
   private readonly loading = new Set<string>();
@@ -62,6 +84,11 @@ export class ChunkStreamer {
   private centerCy = Number.NaN;
   private centerCz = Number.NaN;
   private disposed = false;
+  private frame = 0;
+  private readonly loadAttempts = new Map<string, number>();
+  private readonly loadRetryFrame = new Map<string, number>();
+  private readonly failedLoads = new Set<string>();
+  private readonly meshAttempts = new Map<string, number>();
   private readonly unsubscribe: () => void;
 
   constructor(
@@ -80,6 +107,7 @@ export class ChunkStreamer {
     this.uploadsPerFrame = options.uploadsPerFrame ?? 2;
     this.uploadBudgetMs = options.uploadBudgetMs ?? 4;
     this.definitions = options.definitions ?? meshDefinitionsFromRegistry(registry);
+    this.onError = options.onError;
     this.culler = culler;
     this.unsubscribe = world.subscribe((dirty) => {
       // World guarantees at most the edited chunk plus six touched neighbours.
@@ -99,9 +127,29 @@ export class ChunkStreamer {
     return this.loading.size;
   }
 
+  get queuedLoads(): number {
+    return this.loadQueue.length;
+  }
+
+  get queuedMeshes(): number {
+    return this.remeshQueue.length;
+  }
+
+  /** Chunks the current ring wants resident; the capture completeness denominator. */
+  get desiredCount(): number {
+    return this.desired.size;
+  }
+
+  /** Current culling stats without advancing the load/mesh/upload pipeline. */
+  visibility(camera: THREE.Camera): CullingStats {
+    if (this.disposed) throw new Error("chunk streamer is disposed");
+    return this.culler.cull(camera, this.resident.values());
+  }
+
   /** Call once per animation frame. Upload work is capped by count and elapsed time. */
   update(camera: THREE.Camera): CullingStats {
     if (this.disposed) throw new Error("chunk streamer is disposed");
+    this.frame += 1;
     const cameraPosition = new THREE.Vector3();
     camera.getWorldPosition(cameraPosition);
     const cx = worldToChunk(cameraPosition.x);
@@ -129,6 +177,10 @@ export class ChunkStreamer {
     this.remeshQueue.length = 0;
     this.remeshQueued.clear();
     this.uploadQueue.length = 0;
+    this.loadAttempts.clear();
+    this.loadRetryFrame.clear();
+    this.failedLoads.clear();
+    this.meshAttempts.clear();
   }
 
   private rebuildRings(cx: number, cameraCy: number, cz: number): void {
@@ -150,14 +202,26 @@ export class ChunkStreamer {
           const key = chunkKey(position.cx, position.cy, position.cz);
           next.add(key);
           const distance = Math.sqrt(columnDistance * columnDistance + (cy - cameraCy) ** 2);
-          if (!this.resident.has(key) && !this.loading.has(key)) requests.push({ position, distance });
+          if (!this.resident.has(key) && !this.loading.has(key) && !this.failedLoads.has(key)) {
+            requests.push({ position, distance });
+          }
         }
       }
     }
+    // Leaving the ring resets failure state, so returning later retries fresh.
+    for (const key of this.failedLoads) if (!next.has(key)) this.failedLoads.delete(key);
+    for (const key of this.loadAttempts.keys()) if (!next.has(key)) this.loadAttempts.delete(key);
+    for (const key of this.loadRetryFrame.keys()) if (!next.has(key)) this.loadRetryFrame.delete(key);
     this.desired.clear();
     for (const key of next) this.desired.add(key);
     this.loadQueue.length = 0;
     this.loadQueue.push(...requests.sort((a, b) => a.distance - b.distance || a.position.cy - b.position.cy));
+
+    for (const key of this.loading) {
+      if (next.has(key)) continue;
+      const [cx, cy, cz] = key.split(",").map(Number);
+      if (cx !== undefined && cy !== undefined && cz !== undefined) this.loader.cancel?.({ cx, cy, cz });
+    }
 
     for (const [key, resident] of this.resident) {
       if (next.has(key)) continue;
@@ -166,21 +230,29 @@ export class ChunkStreamer {
       this.world.unloadChunk(resident.position);
       this.loader.unload?.(resident.position, resident.chunk);
       this.remeshQueued.delete(key);
+      this.meshAttempts.delete(key);
       this.queueLoadedNeighbours(resident.position);
     }
   }
 
   private startLoads(): void {
-    for (let count = 0; count < this.loadsPerFrame; count += 1) {
+    const deferred: LoadRequest[] = [];
+    let started = 0;
+    while (started < this.loadsPerFrame) {
       const request = this.loadQueue.shift();
-      if (!request) return;
+      if (!request) break;
       const key = chunkKey(request.position.cx, request.position.cy, request.position.cz);
-      if (!this.desired.has(key) || this.loading.has(key) || this.resident.has(key)) {
-        count -= 1;
+      if (!this.desired.has(key) || this.loading.has(key) || this.resident.has(key) || this.failedLoads.has(key)) {
         continue;
       }
+      const retryFrame = this.loadRetryFrame.get(key);
+      if (retryFrame !== undefined && retryFrame > this.frame) {
+        deferred.push(request);
+        continue;
+      }
+      started += 1;
       this.loading.add(key);
-      let retry = false;
+      this.loadRetryFrame.delete(key);
       void Promise.resolve().then(() => this.loader.load(request.position)).then((chunk) => {
         if (this.disposed || !this.desired.has(key)) {
           this.loader.unload?.(request.position, chunk);
@@ -208,6 +280,7 @@ export class ChunkStreamer {
             drawCallCount: 0,
             meshVersion: 0,
           });
+          this.loadAttempts.delete(key);
           this.queueRemesh(key);
           this.queueLoadedNeighbours(request.position);
         } catch (error) {
@@ -221,15 +294,26 @@ export class ChunkStreamer {
           throw error;
         }
       }).catch((error: unknown) => {
+        // Cancelled requests leave the desired set before rejecting; they are
+        // not failures and must neither count as attempts nor surface errors.
+        if (this.disposed || !this.desired.has(key)) return;
         console.error("chunk load failed", request.position, error);
-        retry = true;
+        const attempts = (this.loadAttempts.get(key) ?? 0) + 1;
+        if (isPermanentChunkError(error) || attempts >= MAX_LOAD_ATTEMPTS) {
+          this.loadAttempts.delete(key);
+          this.loadRetryFrame.delete(key);
+          this.failedLoads.add(key);
+          this.onError?.(error instanceof Error ? error : new Error("chunk load failed"), "load", request.position);
+          return;
+        }
+        this.loadAttempts.set(key, attempts);
+        this.loadRetryFrame.set(key, this.frame + loadBackoffFrames(attempts));
+        this.queueLoad(request);
       }).finally(() => {
         this.loading.delete(key);
-        if (retry && !this.disposed && this.desired.has(key) && !this.resident.has(key)) {
-          this.queueLoad(request);
-        }
       });
     }
+    for (const request of deferred) this.queueLoad(request);
   }
 
   private startMeshes(): void {
@@ -245,10 +329,20 @@ export class ChunkStreamer {
       const version = ++resident.meshVersion;
       const input = buildMeshingInput(this.world, resident.position, this.definitions);
       void this.workers.mesh(input).then((result) => {
-        if (this.resident.get(key)?.meshVersion === version) this.uploadQueue.push({ key, version, result });
+        if (this.resident.get(key)?.meshVersion !== version) return;
+        this.meshAttempts.delete(key);
+        this.uploadQueue.push({ key, version, result });
       }).catch((error: unknown) => {
+        if (this.disposed || this.resident.get(key)?.meshVersion !== version) return;
         console.error("chunk mesh failed", resident.position, error);
-        if (this.resident.get(key)?.meshVersion === version) this.queueRemesh(key);
+        const attempts = (this.meshAttempts.get(key) ?? 0) + 1;
+        if (isPermanentChunkError(error) || attempts >= MAX_MESH_ATTEMPTS) {
+          this.meshAttempts.delete(key);
+          this.onError?.(error instanceof Error ? error : new Error("chunk mesh failed"), "mesh", resident.position);
+          return;
+        }
+        this.meshAttempts.set(key, attempts);
+        this.queueRemesh(key, true);
       });
     }
   }
@@ -284,7 +378,9 @@ export class ChunkStreamer {
     }
   }
 
-  private queueRemesh(key: string): void {
+  private queueRemesh(key: string, isRetry = false): void {
+    // Fresh work (edits, new residents) resets the failure budget; retries keep it.
+    if (!isRetry) this.meshAttempts.delete(key);
     if (this.remeshQueued.has(key) || !this.resident.has(key)) return;
     this.remeshQueued.add(key);
     this.remeshQueue.push(key);
