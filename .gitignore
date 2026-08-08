@@ -3,6 +3,9 @@ dist/
 .vite/
 *.log
 
+# Local headless-capture scratch (scripts/shot-win.mjs output + chrome profiles).
+.shots/
+
 # Reference capture is 42 MB — kept locally, not in history.
 references/*.MP4
 

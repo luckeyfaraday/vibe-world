@@ -8,6 +8,94 @@ what was claimed.
 
 ---
 
+## 2026-08-08 21:30 · the HUD and a held tool — it reads as the game now
+
+![hud forest](2026-08-08T2130-hud-forest.png)
+![hud meadow](2026-08-08T2130-hud-meadow.png)
+
+**Verified by screenshot on the eye-level poses, all 917 chunks resident.** The
+world matched the references but the *frame* did not: every reference still and
+the spec sheet's HUD/UE-layout block carry a HUD and a tool in hand, and we were
+shipping a bare viewport. Both are now wired.
+
+The HUD (`src/ui/`, built at the 2026-08-06 milestone but never mounted) is now
+mounted over the canvas in `main.ts` from `mockState()` / `mockHudExtras()`:
+active-quest panel with checked objectives, Level + XP and red/green/orange
+vitals bars, compass minimap, numbered hotbar with item icons, durability and
+counts, crosshair, and a quick-info panel fed **live** depth and chunk count.
+`.hud` is `pointer-events:none`, so the world stays clickable under it. On by
+default; `?hud=0` strips it for a clean world look, and the perf trace never
+mounts it.
+
+A first-person **torch** is parented to the camera and drawn depth-test-free on
+top of the world — flat-shaded boxes for the voxel look, a canvas radial-gradient
+sprite for the flame halo (a textureless sprite drew a hard bright square), a
+slow idle sway and a flame flicker. Held low-left, the way the reference torch
+shots frame it.
+
+`check:boundaries` green, tsc clean on all `src/` files, **203/204 tests**
+(the one red is still the CRLF source-grep artifact).
+
+### Still open
+
+1. **Live sim state.** The HUD renders a believable mock, not the running
+   player — hp/hotbar/quest are fixed. Wiring it to the sim is the next step.
+2. **Hotbar is 1-indexed**; the references number from 0.
+3. Structures in frame, and day/night (the spec shows sunset/night), remain.
+
+---
+
+## 2026-08-08 20:00 · calibrated to the reference vibe — lush, warm, bushy
+
+![forest eye-level](2026-08-08T2000-lush-forest-eye.png)
+![forest vista](2026-08-08T2000-lush-forest-vista.png)
+![meadow vista](2026-08-08T2000-meadow-vista.png)
+
+**Verified by screenshot at radius 6, all 917 desired chunks resident, queues
+drained, on five poses.** The build was rendering the right geometry but the
+wrong mood — a dim, gray-hazed, olive world against references that are bright,
+warm, saturated green. Closed the gap on colour, light and ground texture:
+
+| Lever | Was | Now | Where |
+|---|---|---|---|
+| Tone-mapping exposure | 0.95 | **1.12** — ACES lifts midtones, rolls off sky | `main.ts` |
+| Distance fog | 0.0024, `0xb2c2c8` gray | **0.0017, `0xc4d6dc`** — thinner, cleaner | `main.ts` |
+| Sun / ambient / bounce | dim | brighter, warmer (`0xfff0dc` / `0xdfe3dc` / `0x94a07a`) | `main.ts` |
+| Sun weight / AO floor | 0.85 / 0.50 | **0.98 / 0.58** — shade stays green not muddy | `BlockMaterial.ts` |
+| Green albedos | dark olive | brighter, more saturated grass/leaf greens | `palette.ts` |
+
+The defining reference texture is not a grass lawn — it is a **carpet of low
+rounded bushes**, grass showing between and taller tufts standing out of it. So
+grass blades were pulled shorter and thinner, and a new **bush** layer was added
+(`vegetation.ts` `bushesNear`/`bushOccupies`), sampled per 2.2 m cell exactly
+like boulders, stamped in the `oak_leaves` block so no new block/registry churn.
+That is what turns the spiky lawn into an overgrown floor. Trees were made
+fuller (denser forest, bigger rounder crowns, fewer see-through holes).
+
+Two capture aids landed with it: an **eye-level "understory" pose** (the
+references are first-person, not the 12 m aerial vistas the benchmark used) that
+spirals out to a clearing so it never stands inside a trunk; and a
+Windows-native headless shot script, `scripts/shot-win.mjs`, that drives Chrome
+over `--remote-debugging-port` + WebSocket instead of the POSIX
+`--remote-debugging-pipe` fds `shot.mjs` uses.
+
+**`npm run check:boundaries` green, tsc clean on all `src/` files, 203/204
+tests pass.** The single failure — `headless-capture-readiness` asserting
+`main.ts`'s `state()` body — is a Windows checkout artifact: the file has CRLF
+endings and the test greps with `\n`-only regexes, so it fails locally and would
+pass in a LF (CI) checkout. The code it checks is correct and unchanged.
+
+### Still open
+
+1. **HUD and first-person tools** are in the references but not mounted in
+   `main.ts`; `src/ui/hud.ts` exists but is unwired. That is gameplay UI, not
+   world look.
+2. **Structures in frame** (the reference house, staircases) exist in worldgen
+   but are sparse; a capture has to be aimed at one.
+3. **Plains eye-level** still reads a touch spiky — a meadow fights the pose.
+
+---
+
 ## 2026-08-08 00:15 · the world renders again, and it is walkable
 
 ![lit](2026-08-08T0015-lit-eroded.png)

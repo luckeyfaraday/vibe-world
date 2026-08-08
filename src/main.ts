@@ -3,10 +3,13 @@ import { CHUNK_SIZE, SEA_LEVEL, SUN_DIRECTION, VOXELS_PER_METRE, WORLD_EXTENT } 
 import { VoxelWorld } from "@sim/world/world";
 import { BlockMaterialSet, meshDefinitionsFromRegistry } from "@render/materials/BlockMaterial";
 import { ChunkStreamer } from "@render/streaming/ChunkStreamer";
-import { WORLDGEN_BLOCKS, WorldgenChunkLoader, alphaRegionGraph, terrainHeight } from "@worldgen/index";
+import { WORLDGEN_BLOCKS, WorldgenChunkLoader, alphaRegionGraph, sampleTerrain, terrainHeight } from "@worldgen/index";
+import { treesNear } from "@worldgen/vegetation";
 import { MeshWorkerPool } from "./workers/MeshWorkerPool";
 import { Sky } from "@render/Sky";
 import { createBody, eyePosition, PLAYER_EYE_HEIGHT, stepBody, type MoveInput } from "@sim/physics/body";
+import { GameUi, type HudExtras } from "./ui/ui";
+import { mockState, mockHudExtras } from "./ui/mock-state";
 
 const WORLD_SEED = 0x51be_2026;
 
@@ -68,7 +71,7 @@ const STREAM_VERTICAL_RADIUS = queryNumber("verticalRadius", 6);
  * references' 60%. The references do lose contrast with distance, but toward a
  * dark, still-green haze rather than a pale blue veil.
  */
-const FOG_DENSITY = 0.0024;
+const FOG_DENSITY = 0.0017;
 /**
  * Horizon sky, and therefore the colour distance fades into.
  *
@@ -78,7 +81,7 @@ const FOG_DENSITY = 0.0024;
  * costs the sky very little — it still reads as sky, against a zenith that is
  * still properly blue — and hands all of it back to the land.
  */
-const SKY_COLOR = new THREE.Color(0xb2c2c8);
+const SKY_COLOR = new THREE.Color(0xc4d6dc);
 
 const boot = document.querySelector<HTMLElement>("#boot");
 let bootFailure: string | null = null;
@@ -95,6 +98,8 @@ function surfaceBootFailure(reason: unknown): void {
   document.documentElement.dataset["boot"] = "failed";
   document.documentElement.dataset["bootError"] = message;
   if (boot) {
+    // A live HUD hides the debug line; a failure has to override that and show.
+    boot.hidden = false;
     boot.textContent = bootFailure;
     boot.style.color = "#fff2e8";
     boot.style.borderColor = "rgb(255 117 84 / 78%)";
@@ -119,7 +124,11 @@ const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPrefere
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 0.95;
+// The references read as bright, cheerful daylight; the build was rendering a
+// stop too dark and every green settled into gloom. ACES rolls off the top, so
+// a lift here brightens the midtones — the grass and foliage — far more than it
+// risks blowing out the sky.
+renderer.toneMappingExposure = 1.12;
 
 const scene = new THREE.Scene();
 // No flat background: the sky is a dome, and the fog blends into its horizon
@@ -157,7 +166,7 @@ const materials = new BlockMaterialSet();
 // *value* gradient from zenith to bounce, not a colour one.
 materials.setSun(
   new THREE.Vector3(SUN_DIRECTION.x, SUN_DIRECTION.y, SUN_DIRECTION.z).normalize(),
-  new THREE.Color(0xffeeda),
+  new THREE.Color(0xfff0dc),
   // Sky overhead, bounced ground light underneath. The bounce carries most of
   // the light on vertical faces, so it is far brighter than it looks it should
   // be: at 0x4a4034 a shaded side face landed at 9% value against the
@@ -169,8 +178,8 @@ materials.setSun(
   // and the world went chalky. Light bouncing off a forest floor is green, so
   // tinting the bounce toward the foliage lifts the green channel hardest and
   // buys the value back without spending the chroma.
-  new THREE.Color(0xd2d6d1),
-  new THREE.Color(0x838c6d),
+  new THREE.Color(0xdfe3dc),
+  new THREE.Color(0x94a07a),
 );
 // The second density is the denser blend the cutout groups use; keep the ratio
 // the art direction was tuned at rather than restating both numbers.
@@ -301,6 +310,77 @@ function landscapePose(
   };
 }
 
+/**
+ * Eye-level standpoint, the way the references are framed.
+ *
+ * The landscape poses sit twelve metres up and look down at a vista, which is
+ * the wrong comparison for a reference set that is almost all first-person shots
+ * from inside the vegetation. This drops the camera to a standing eye height and
+ * looks level, so the ground cover and near foliage fill the lower frame the way
+ * they do in the stills — which is the whole thing being tuned.
+ */
+const biomeAt = (x: number, z: number): ReturnType<typeof sampleTerrain>["biome"] =>
+  sampleTerrain(WORLD_SEED, x, z, graph).biome;
+
+/** Distance in voxels to the nearest tree trunk axis, or Infinity if none near. */
+function nearestTrunkDistance(x: number, z: number): number {
+  const trees = treesNear(WORLD_SEED, graph, x - m(6), x + m(6), z - m(6), z + m(6), biomeAt);
+  let best = Number.POSITIVE_INFINITY;
+  for (const tree of trees) best = Math.min(best, Math.hypot(tree.x - x, tree.z - z));
+  return best;
+}
+
+/**
+ * A standpoint clear of trunks near the given point.
+ *
+ * The understory poses stand at a region's site, which in a dense forest is
+ * as likely as not to be inside a trunk — and a screenshot from inside a tree
+ * is all bark. Spiralling out to the first spot a few metres from any trunk
+ * puts the camera in a natural gap, the way the reference stills are framed.
+ */
+function clearStandpoint(x: number, z: number): readonly [number, number] {
+  let best: readonly [number, number] = [x, z];
+  let bestDistance = nearestTrunkDistance(x, z);
+  if (bestDistance >= m(4)) return best;
+  for (let radius = m(2); radius <= m(16); radius += m(2)) {
+    for (let step = 0; step < 8; step += 1) {
+      const angle = (step * Math.PI) / 4;
+      const px = Math.round(x + Math.cos(angle) * radius);
+      const pz = Math.round(z + Math.sin(angle) * radius);
+      const distance = nearestTrunkDistance(px, pz);
+      if (distance > bestDistance) {
+        bestDistance = distance;
+        best = [px, pz];
+      }
+    }
+    if (bestDistance >= m(4)) break;
+  }
+  return best;
+}
+
+function understoryPose(
+  label: CameraPose["label"],
+  siteX: number,
+  siteZ: number,
+  dirX: number,
+  dirZ: number,
+): CameraPose {
+  const length = Math.hypot(dirX, dirZ) || 1;
+  const nx = dirX / length;
+  const nz = dirZ / length;
+  const [standX, standZ] = clearStandpoint(siteX, siteZ);
+  const eyeY = terrainHeight(WORLD_SEED, standX, standZ, graph) + m(1.7);
+  const aheadX = standX + nx * m(26);
+  const aheadZ = standZ + nz * m(26);
+  return {
+    label,
+    position: new THREE.Vector3(standX, eyeY, standZ),
+    // A shade below the eye, so the near ground cover fills the lower frame
+    // without tipping the horizon out of the top.
+    target: new THREE.Vector3(aheadX, eyeY - m(1.6), aheadZ),
+  };
+}
+
 const benchmarkPoses: readonly CameraPose[] = [
   {
     label: "coast",
@@ -310,6 +390,8 @@ const benchmarkPoses: readonly CameraPose[] = [
   },
   landscapePose("forest", forestSite?.x ?? m(430), forestSite?.z ?? m(430), -m(18), m(15)),
   landscapePose("plains", plainsSite?.x ?? m(650), plainsSite?.z ?? m(590), -m(20), m(14)),
+  understoryPose("forest", forestSite?.x ?? m(430), forestSite?.z ?? m(430), -1, 0.6),
+  understoryPose("plains", plainsSite?.x ?? m(650), plainsSite?.z ?? m(590), -1, 0.7),
 ];
 
 function orientToward(target: THREE.Vector3): void {
@@ -554,6 +636,99 @@ const gpuRenderer = debugRenderer
   },
 };
 
+/**
+ * The player-facing overlay — HUD and a held tool — the way the references and
+ * the spec sheet's HUD/UE layout are framed. Every reference still carries the
+ * status diamond and bars, an objective panel, a numbered hotbar and a tool in
+ * hand; without them a screenshot reads as an engine tech demo, not the game.
+ *
+ * On by default; `?hud=0` strips it for a clean look at the world, and the perf
+ * trace never mounts it so the held tool cannot skew a frame-time capture.
+ */
+const showOverlay = query.get("hud") !== "0" && !traceMode;
+
+/**
+ * A first-person torch, built from flat-shaded boxes to match the voxel look.
+ *
+ * Parented to the camera and drawn depth-test-free on top of the world, so it
+ * rides the view like a held item and never clips into terrain. Unlit
+ * `MeshBasicMaterial` keeps it consistent with the flat-colour world and needs
+ * no lights of its own; the flame sits bright enough to read as a flame once
+ * ACES has rolled the highlights.
+ */
+/** A soft round additive glow — a canvas radial gradient, so the flame's halo
+ *  is a disc and not the hard square a textureless sprite would draw. */
+function radialGlowTexture(): THREE.Texture {
+  const size = 64;
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = size;
+  const ctx = canvas.getContext("2d")!;
+  const gradient = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+  gradient.addColorStop(0, "rgba(255,210,130,0.95)");
+  gradient.addColorStop(0.4, "rgba(255,150,60,0.45)");
+  gradient.addColorStop(1, "rgba(255,140,50,0)");
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, size, size);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+function createHeldTorch(): THREE.Group {
+  const group = new THREE.Group();
+  const box = (w: number, h: number, d: number, color: number, unlit = false): THREE.Mesh => {
+    const material = new THREE.MeshBasicMaterial({ color, fog: false, toneMapped: !unlit });
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material);
+    mesh.renderOrder = 20;
+    material.depthTest = false;
+    material.depthWrite = false;
+    return mesh;
+  };
+  const handle = box(0.055, 0.5, 0.055, 0x5a3f28);
+  const wrap = box(0.085, 0.11, 0.085, 0x2f2216);
+  wrap.position.y = 0.28;
+  const flameOuter = box(0.1, 0.17, 0.1, 0xff9a2e, true);
+  flameOuter.position.y = 0.4;
+  const flameInner = box(0.05, 0.1, 0.05, 0xffe89a, true);
+  flameInner.position.y = 0.42;
+  group.add(handle, wrap, flameOuter, flameInner);
+
+  // A soft additive halo around the flame so it reads as a light source.
+  const glow = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: radialGlowTexture(),
+    transparent: true,
+    opacity: 0.85,
+    depthTest: false,
+    depthWrite: false,
+    fog: false,
+    blending: THREE.AdditiveBlending,
+    toneMapped: false,
+  }));
+  glow.scale.set(0.55, 0.55, 0.55);
+  glow.position.y = 0.42;
+  glow.renderOrder = 19;
+  group.add(glow);
+
+  // Held low in the left of frame, leaning in toward the reticle — the framing
+  // the reference torch shots use.
+  group.scale.setScalar(0.9);
+  group.position.set(-0.46, -0.5, -1.05);
+  group.rotation.set(0.26, 0.3, -0.22);
+  return group;
+}
+
+let gameUi: GameUi | null = null;
+let heldTorch: THREE.Group | null = null;
+const overlayExtras: HudExtras = mockHudExtras();
+if (showOverlay) {
+  gameUi = new GameUi(mockState(), overlayExtras);
+  if (boot) boot.hidden = true;
+  heldTorch = createHeldTorch();
+  // The camera has to be in the scene graph for its children to be drawn.
+  scene.add(camera);
+  camera.add(heldTorch);
+}
+
 function frame(): void {
   requestAnimationFrame(frame);
   const rawDelta = clock.getDelta();
@@ -567,8 +742,31 @@ function frame(): void {
   sky.follow(camera);
   if (!capturePaused) lastStats = streamer.update(camera);
   maximumLoadedChunks = Math.max(maximumLoadedChunks, world.loadedChunkCount);
+  if (heldTorch) {
+    // A slow idle sway plus a faster flicker on the flame, so a still frame
+    // reads as a lit torch in a hand rather than a decal.
+    const t = elapsedMs / 1000;
+    heldTorch.position.y = -0.5 + Math.sin(t * 1.6) * 0.012;
+    heldTorch.rotation.z = -0.22 + Math.sin(t * 1.1) * 0.02;
+    const flicker = 0.85 + Math.sin(t * 17) * 0.08 + Math.sin(t * 7.3) * 0.06;
+    const glow = heldTorch.children[heldTorch.children.length - 1];
+    if (glow instanceof THREE.Sprite) glow.scale.setScalar(0.55 * flicker);
+  }
   renderer.render(scene, camera);
   if (traceMode && elapsedMs >= traceDurationMs) finishTrace();
+
+  if (gameUi && elapsedMs - lastHudUpdate >= 250) {
+    // Feed the HUD's quick-info panel live numbers so it reads as the running
+    // game, not a fixed mock: eye height in metres and resident chunk count.
+    gameUi.setHudExtras({
+      ...overlayExtras,
+      quick: [
+        ["Depth", `y ${Math.round(camera.position.y / VOXELS_PER_METRE)}`],
+        ["Time", overlayExtras.quick[1]?.[1] ?? "17:20"],
+        ["Chunks", String(world.loadedChunkCount)],
+      ],
+    });
+  }
 
   if (boot && elapsedMs - lastHudUpdate >= 250) {
     lastHudUpdate = elapsedMs;
@@ -591,6 +789,7 @@ requestAnimationFrame(frame);
 window.addEventListener("beforeunload", () => {
   streamer.dispose();
   sky.dispose();
+  gameUi?.destroy();
   worldgenWorkers.terminate();
   meshWorkers.terminate();
   materials.dispose();

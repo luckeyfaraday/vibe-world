@@ -11,10 +11,13 @@ import type { BiomeId } from "./types";
 import {
   boulderOccupies,
   bouldersNear,
+  bushesNear,
+  bushOccupies,
   flowerAt,
   flowerHeadHeight,
   groundCoverHeight,
   MAX_BOULDER_REACH,
+  MAX_BUSH_REACH,
   MAX_GROUND_COVER_HEIGHT,
   stampTrees,
   treesNear,
@@ -35,6 +38,8 @@ const WATER = 5;
 const SAND = WORLDGEN_BLOCK_ID.sand;
 const PLAINS_GRASS = WORLDGEN_BLOCK_ID.plainsGrass;
 const FOREST_GROUND_COVER = WORLDGEN_BLOCK_ID.forestGroundCover;
+const OAK_LEAVES = WORLDGEN_BLOCK_ID.oakLeaves;
+const GRASS_BLADE = WORLDGEN_BLOCK_ID.grassBlade;
 
 function assertChunkCoordinate(cx: number, cy: number, cz: number): void {
   const columns = WORLD_EXTENT / CHUNK_SIZE;
@@ -451,6 +456,48 @@ export function generate(seed: number, cx: number, cy: number, cz: number): Pale
           if (entranceColumn(x, z)) continue;
           if (!boulderOccupies(boulder, worldMinX + x, worldMinY + y, worldMinZ + z)) continue;
           chunk.set(x, y, z, STONE);
+        }
+      }
+    }
+  }
+
+  // Bushes: low leafy domes carpeting the vegetated ground, the way the
+  // references do. Stamped after grass and trees so they sit over the blades,
+  // and before the skylight pass below so the same pass that lights the canopy
+  // and boulders lights them too. They grow only through open air or existing
+  // ground cover — never over water, logs, or solid terrain — so a dome never
+  // punches a leaf into a hillside or plugs a cave mouth.
+  for (const bush of bushesNear(
+    normalizedSeed,
+    graph,
+    worldMinX - MAX_BUSH_REACH,
+    worldMinX + CHUNK_SIZE - 1 + MAX_BUSH_REACH,
+    worldMinZ - MAX_BUSH_REACH,
+    worldMinZ + CHUNK_SIZE - 1 + MAX_BUSH_REACH,
+    biomeAt,
+  )) {
+    const reach = Math.max(bush.radiusXZ, bush.radiusY) + 1;
+    const firstX = Math.max(0, bush.x - reach - worldMinX);
+    const lastX = Math.min(CHUNK_SIZE - 1, bush.x + reach - worldMinX);
+    const firstZ = Math.max(0, bush.z - reach - worldMinZ);
+    const lastZ = Math.min(CHUNK_SIZE - 1, bush.z + reach - worldMinZ);
+    const firstY = Math.max(0, bush.groundY - reach - worldMinY);
+    const lastY = Math.min(CHUNK_SIZE - 1, bush.groundY + reach - worldMinY);
+    for (let y = firstY; y <= lastY; y += 1) {
+      const worldY = worldMinY + y;
+      if (worldY <= SEA_LEVEL) continue;
+      for (let z = firstZ; z <= lastZ; z += 1) {
+        for (let x = firstX; x <= lastX; x += 1) {
+          if (entranceColumn(x, z)) continue;
+          if (!bushOccupies(bush, worldMinX + x, worldY, worldMinZ + z)) continue;
+          const existing = chunk.get(x, y, z);
+          if (existing === AIR || existing === GRASS_BLADE
+            || existing === FOREST_GROUND_COVER
+            || existing === WORLDGEN_BLOCK_ID.flowerViolet
+            || existing === WORLDGEN_BLOCK_ID.flowerRed
+            || existing === WORLDGEN_BLOCK_ID.flowerOrange) {
+            chunk.set(x, y, z, OAK_LEAVES);
+          }
         }
       }
     }

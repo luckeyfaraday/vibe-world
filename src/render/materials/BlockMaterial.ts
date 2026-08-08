@@ -203,12 +203,12 @@ void main() {
    * opens the two apart, which is also what makes the light read as coming from
    * somewhere.
    */
-  vec3 lighting = hemisphere * (0.52 + 0.48 * sky) + sunColor * (sun * 0.85) + blockLight;
+  vec3 lighting = hemisphere * (0.54 + 0.46 * sky) + sunColor * (sun * 0.98) + blockLight;
   // Contact shading is most of what gives a flat-coloured voxel world its form,
   // and at eight voxels to the metre there are a great many contacts — so this
   // stays deeper and wider than a pure three-neighbour curve, just no longer
   // deep enough to take the hue out with the light.
-  float ao = mix(1.0, mix(1.0, 0.50, pow(vAo, 0.75)), aoStrength);
+  float ao = mix(1.0, mix(1.0, 0.58, pow(vAo, 0.80)), aoStrength);
   vec3 litColor = vColor * lighting * ao + waterTint + vec3(specular) * sunColor * sky;
   float distanceFog = 1.0 - exp(-pow(fogDensity * vFogDepth, 2.0));
   float horizonFog = 1.0 - exp(-pow(horizonFogDensity * max(0.0, vFogDepth - 72.0), 2.0));
@@ -282,8 +282,8 @@ export class BlockMaterialSet {
         // The calibrated pair, matching main.ts. The palette in palette.ts was
         // solved against exactly these, so a page that forgets to call setSun
         // still renders the colours the palette was authored for.
-        ambientColor: { value: new THREE.Color(0xd2d6d1) },
-        groundColor: { value: new THREE.Color(0x838c6d) },
+        ambientColor: { value: new THREE.Color(0xdfe3dc) },
+        groundColor: { value: new THREE.Color(0x94a07a) },
         aoStrength: { value: 1 },
         time: { value: 0 },
         // In voxels: a blade tip travels about a quarter of a metre.
