@@ -428,3 +428,83 @@ export function flowerAt(seed: number, x: number, z: number, biome: BiomeId): nu
   if (hashFloat(seed ^ 0x3f4a_9c17, x, 2, z) >= 0.09) return null;
   return FLOWER_BLOCKS[hash32(seed ^ 0x62a1_0e5f, x, 3, z) % FLOWER_BLOCKS.length] ?? null;
 }
+
+/**
+ * Loose rock lying on the ground.
+ *
+ * The references scatter boulders across grass — a grey mass sitting in the
+ * green (`vibeshot 01-53-29`). They matter out of proportion to their size:
+ * they are the only thing breaking a meadow's colour, and without them a field
+ * is one hue from edge to edge however well the greens are varied.
+ */
+const BOULDER_CELL = voxels(11);
+const BOULDER_RADIUS_MIN = voxels(0.35);
+const BOULDER_RADIUS_SPAN = voxels(0.55);
+
+export const MAX_BOULDER_REACH = BOULDER_RADIUS_MIN + BOULDER_RADIUS_SPAN;
+
+export interface BoulderInstance {
+  readonly x: number;
+  readonly z: number;
+  readonly groundY: number;
+  readonly radiusXZ: number;
+  readonly radiusY: number;
+  readonly salt: number;
+}
+
+function boulderCell(value: number): number {
+  return Math.floor(value / BOULDER_CELL);
+}
+
+/** Boulders whose mass can reach the given world box. */
+export function bouldersNear(
+  seed: number,
+  graph: RegionGraph,
+  minX: number,
+  maxX: number,
+  minZ: number,
+  maxZ: number,
+): readonly BoulderInstance[] {
+  const boulders: BoulderInstance[] = [];
+  const firstCellX = boulderCell(minX - MAX_BOULDER_REACH);
+  const lastCellX = boulderCell(maxX + MAX_BOULDER_REACH);
+  const firstCellZ = boulderCell(minZ - MAX_BOULDER_REACH);
+  const lastCellZ = boulderCell(maxZ + MAX_BOULDER_REACH);
+  for (let cellZ = firstCellZ; cellZ <= lastCellZ; cellZ += 1) {
+    for (let cellX = firstCellX; cellX <= lastCellX; cellX += 1) {
+      if (hashFloat(seed ^ 0x24b1_9f07, cellX, 7, cellZ) > 0.34) continue;
+      const jitter = BOULDER_CELL * 0.4;
+      const x = Math.round(cellX * BOULDER_CELL + BOULDER_CELL / 2
+        + hashSigned(seed ^ 0x7c2e_5a19, cellX, 8, cellZ) * jitter);
+      const z = Math.round(cellZ * BOULDER_CELL + BOULDER_CELL / 2
+        + hashSigned(seed ^ 0x3d90_c14b, cellX, 9, cellZ) * jitter);
+      const groundY = erodedSurfaceHeight(seed, x, z, graph);
+      if (groundY <= SEA_LEVEL + voxels(0.5)) continue;
+      const radiusXZ = BOULDER_RADIUS_MIN
+        + Math.round(hashFloat(seed ^ 0x18ff_2a63, cellX, 10, cellZ) * BOULDER_RADIUS_SPAN);
+      boulders.push({
+        x,
+        z,
+        groundY,
+        radiusXZ,
+        // Squashed, so it sits in the ground rather than balancing on it.
+        radiusY: Math.max(1, Math.round(radiusXZ * 0.62)),
+        salt: hash32(seed ^ 0x6ea3_1d55, cellX, 0, cellZ),
+      });
+    }
+  }
+  return boulders;
+}
+
+/** True when the boulder's lumpy mass covers a voxel. */
+export function boulderOccupies(boulder: BoulderInstance, x: number, y: number, z: number): boolean {
+  const dx = (x - boulder.x) / boulder.radiusXZ;
+  const dy = (y - boulder.groundY) / boulder.radiusY;
+  const dz = (z - boulder.z) / boulder.radiusXZ;
+  const envelope = dx * dx + dy * dy + dz * dz;
+  if (envelope > 1.15) return false;
+  if (envelope < 0.5) return true;
+  // Chipped rather than spherical; a smooth ellipsoid of stone reads as an egg.
+  const lump = hashFloat(boulder.salt, x >> 1, y >> 1, z >> 1);
+  return lump > (envelope - 0.5) / 0.65;
+}

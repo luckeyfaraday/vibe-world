@@ -4,11 +4,20 @@ import { CAVE_PASS_CODE, createCaveSampler } from "./caves";
 import { SURFACE_EROSION } from "./constants";
 import { WORLDGEN_BLOCK_ID } from "./blocks";
 import { alphaRegionGraph } from "./regions";
-import { hash32, hashFloat } from "./random";
+import { hash32, hashFloat, valueNoise2 } from "./random";
 import { placedStructures, stampStructures } from "./structures";
 import { erodedSurfaceHeight, sampleTerrain, surfaceErosionAt } from "./terrain";
 import type { BiomeId } from "./types";
-import { flowerAt, groundCoverHeight, MAX_GROUND_COVER_HEIGHT, stampTrees, treesNear } from "./vegetation";
+import {
+  boulderOccupies,
+  bouldersNear,
+  flowerAt,
+  groundCoverHeight,
+  MAX_BOULDER_REACH,
+  MAX_GROUND_COVER_HEIGHT,
+  stampTrees,
+  treesNear,
+} from "./vegetation";
 
 /** Ground-plane travel per voxel of height, toward the sun. */
 const SUN_STEP_X = SUN_DIRECTION.x / SUN_DIRECTION.y;
@@ -165,12 +174,22 @@ export function generate(seed: number, cx: number, cy: number, cz: number): Pale
       // Steep ground is bare stone; gentle ground grows. A little noise on the
       // threshold keeps the boundary from tracing a clean contour, and scatters
       // outcrops onto flatter ground the way the references do.
+      /*
+       * Bare ground. The references are never wall-to-wall turf: there is
+       * trodden dirt and loose stone between the grass, and that is what gives
+       * a meadow anything to read against. One broad noise field decides it,
+       * with a second finer one picking dirt from stone so a patch is not one
+       * flat colour either.
+       */
+      const bareField = valueNoise2(normalizedSeed ^ 0x71c3_5ba9, worldX / 26, worldZ / 26);
+      const bare = bareField > 0.34;
+      const bareStone = bare && valueNoise2(normalizedSeed ^ 0x2fd8_1e47, worldX / 9, worldZ / 9) > 0.15;
       const steepness = slopeAt(x, z);
       const outcrop = hashFloat(normalizedSeed ^ 0x6c8e_31b7, worldX >> 3, 0, worldZ >> 3);
       // Rise over three voxels: about one in two counts as a rock face, and
       // outcrops break through on merely rolling ground now and then.
       const rocky = steepness >= 5 + outcrop * 3 || (steepness >= 3 && outcrop > 0.86);
-      rockColumns[columnIndex] = rocky ? 1 : 0;
+      rockColumns[columnIndex] = rocky || bare ? 1 : 0;
       for (let y = 0; y < CHUNK_SIZE; y += 1) {
         const worldY = worldMinY + y;
         let block = AIR;
@@ -180,7 +199,8 @@ export function generate(seed: number, cx: number, cy: number, cz: number): Pale
           else if (terrain.biome === "coast") block = SAND;
           // A river bed is washed gravel and sand, never turf.
           else if (terrain.river > 0.25) block = SAND;
-          else if (rocky) block = STONE;
+          else if (rocky || bareStone) block = STONE;
+          else if (bare) block = DIRT;
           else block = terrain.biome === "plains" ? PLAINS_GRASS : GRASS;
         } else if (worldY <= SEA_LEVEL || (terrain.river > 0 && worldY <= terrain.riverSurface)) {
           block = WATER;
@@ -375,6 +395,34 @@ export function generate(seed: number, cx: number, cy: number, cz: number): Pale
       chunk.set(ix, iy, iz, block);
     },
   }, CHUNK_SIZE);
+
+  // Boulders land on top of everything else: they crush grass rather than
+  // growing through it, and they must not plug a cave entrance.
+  for (const boulder of bouldersNear(
+    normalizedSeed,
+    graph,
+    worldMinX - MAX_BOULDER_REACH,
+    worldMinX + CHUNK_SIZE - 1 + MAX_BOULDER_REACH,
+    worldMinZ - MAX_BOULDER_REACH,
+    worldMinZ + CHUNK_SIZE - 1 + MAX_BOULDER_REACH,
+  )) {
+    const reach = Math.max(boulder.radiusXZ, boulder.radiusY) + 1;
+    const firstX = Math.max(0, boulder.x - reach - worldMinX);
+    const lastX = Math.min(CHUNK_SIZE - 1, boulder.x + reach - worldMinX);
+    const firstZ = Math.max(0, boulder.z - reach - worldMinZ);
+    const lastZ = Math.min(CHUNK_SIZE - 1, boulder.z + reach - worldMinZ);
+    const firstY = Math.max(0, boulder.groundY - reach - worldMinY);
+    const lastY = Math.min(CHUNK_SIZE - 1, boulder.groundY + reach - worldMinY);
+    for (let y = firstY; y <= lastY; y += 1) {
+      for (let z = firstZ; z <= lastZ; z += 1) {
+        for (let x = firstX; x <= lastX; x += 1) {
+          if (entranceColumn(x, z)) continue;
+          if (!boulderOccupies(boulder, worldMinX + x, worldMinY + y, worldMinZ + z)) continue;
+          chunk.set(x, y, z, STONE);
+        }
+      }
+    }
+  }
 
   // Structures are stamped after the terrain pass, so finish direct skylight
   // here. This keeps canopy and ruin tops under the same warm sun as terrain;
