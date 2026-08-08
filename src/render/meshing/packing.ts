@@ -20,12 +20,13 @@ export function packVertex(
  * renderer has no textures now, so albedo travels in its own attribute and
  * these bits are free.
  */
-export function packMaterialLight(light: number): number {
+export function packMaterialLight(light: number, sway = 0): number {
   const skylight = (light >>> 12) & 0xf;
   const red = (light >>> 8) & 0xf;
   const green = (light >>> 4) & 0xf;
   const blue = light & 0xf;
-  return ((skylight << 12)
+  return ((sway & 0xf)
+    | (skylight << 12)
     | (red << 16)
     | (green << 20)
     | (blue << 24)) >>> 0;

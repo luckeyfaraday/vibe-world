@@ -22,6 +22,7 @@ export function meshDefinitionsFromRegistry(registry: BlockRegistry): BlockMeshD
       color: palette.rgb,
       colorJitter: palette.jitter,
       columnShade: palette.columnShade ?? false,
+      sway: palette.sway ?? false,
     };
   });
 }
@@ -33,7 +34,10 @@ in uint attr0;
 in uint attr1;
 in uint attr2;
 uniform mat4 modelViewMatrix;
+uniform mat4 modelMatrix;
 uniform mat4 projectionMatrix;
+uniform float time;
+uniform float windStrength;
 out vec3 vColor;
 out vec4 vLight;
 out float vAo;
@@ -62,6 +66,18 @@ void main() {
   else if (normal == 3u) { vNormal = vec3(0,-1,0); }
   else if (normal == 4u) { vNormal = vec3(0,0,1); }
   else { vNormal = vec3(0,0,-1); }
+  // Wind. Driven by world position so gusts travel across the meadow as one
+  // field instead of each chunk waving to its own beat, and scaled by the sway
+  // nibble so a blade bends at the tip and stays rooted.
+  float sway = float(attr1 & 15u) / 15.0;
+  if (sway > 0.0) {
+    vec3 worldPosition = (modelMatrix * vec4(p, 1.0)).xyz;
+    float gust = 0.65 + 0.35 * sin(worldPosition.x * 0.012 + worldPosition.z * 0.009 + time * 0.55);
+    float phase = worldPosition.x * 0.09 + worldPosition.z * 0.11 + time * 2.1;
+    float bend = sway * windStrength * gust;
+    p.x += sin(phase) * bend;
+    p.z += sin(phase * 0.77 + 1.3) * bend * 0.7;
+  }
   vec4 viewPosition = modelViewMatrix * vec4(p, 1.0);
   vFogDepth = length(viewPosition.xyz);
   gl_Position = projectionMatrix * viewPosition;
@@ -94,10 +110,13 @@ void main() {
   // makes no difference to the ground beneath it — which is the opposite of the
   // references, where that shade is most of the depth in the image. The
   // residual term is bounced light, which does reach under a crown.
-  vec3 lighting = ambientColor * (0.38 + 0.62 * sky) + sunColor * sun + blockLight;
+  vec3 lighting = ambientColor * (0.42 + 0.58 * sky) + sunColor * (sun * 0.72) + blockLight;
   // The classic three-neighbour voxel AO curve deliberately keeps the deepest
   // corner dark enough to read beneath foliage and at concave masonry joins.
-  float ao = mix(1.0, mix(1.0, 0.42, vAo), aoStrength);
+  // Deeper and wider than a pure three-neighbour curve. Contact shading is
+  // most of what gives a flat-coloured voxel world its form, and at eight
+  // voxels to the metre there are a great many contacts.
+  float ao = mix(1.0, mix(1.0, 0.3, pow(vAo, 0.75)), aoStrength);
   vec3 litColor = vColor * lighting * ao;
   float distanceFog = 1.0 - exp(-pow(fogDensity * vFogDepth, 2.0));
   float horizonFog = 1.0 - exp(-pow(horizonFogDensity * max(0.0, vFogDepth - 72.0), 2.0));
@@ -138,6 +157,13 @@ export class BlockMaterialSet {
     }
   }
 
+  /** Advances the wind. Call once per frame with seconds since start. */
+  setTime(seconds: number): void {
+    for (const material of [this.opaque, this.cutout, this.transparent, this.water]) {
+      material.uniforms["time"]!.value = seconds;
+    }
+  }
+
   setAmbientOcclusion(enabled: boolean): void {
     for (const material of [this.opaque, this.cutout, this.transparent, this.water]) {
       material.uniforms["aoStrength"]!.value = enabled ? 1 : 0;
@@ -162,6 +188,9 @@ export class BlockMaterialSet {
         sunColor: { value: new THREE.Color(0xffffff) },
         ambientColor: { value: new THREE.Color(0.3, 0.34, 0.42) },
         aoStrength: { value: 1 },
+        time: { value: 0 },
+        // In voxels: a blade tip travels about a quarter of a metre.
+        windStrength: { value: 2.0 },
         surfaceAlpha: { value: group === "water" ? 0.72 : group === "transparent" ? 0.55 : 1 },
         fogColor: { value: new THREE.Color(0x92b8d8) },
         fogDensity: { value: 0.006 },

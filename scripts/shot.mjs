@@ -116,6 +116,17 @@ async function main() {
   const shot = await sp("Page.captureScreenshot", { format: "png", fromSurface: true });
   writeFileSync(`${OUT}/${NAME}.png`, Buffer.from(shot.data, "base64"));
   mark(`wrote ${OUT}/${NAME}.png`);
+
+  // Animation check. A still cannot show wind, so compare two frames a moment
+  // apart: identical bytes mean nothing is moving.
+  if (process.env.MOTION === "1") {
+    await delay(700);
+    const second = await sp("Page.captureScreenshot", { format: "png", fromSurface: true });
+    const a = Buffer.from(shot.data, "base64");
+    const b = Buffer.from(second.data, "base64");
+    writeFileSync(`${OUT}/${NAME}-b.png`, b);
+    mark(`motion: ${a.equals(b) ? "NONE - frames identical" : `yes (${a.length} vs ${b.length} bytes)`}`);
+  }
 }
 
 main().then(() => { chrome.kill(); process.exit(0); })

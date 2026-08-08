@@ -14,6 +14,7 @@ function input(): MeshingInput {
       color: new Uint8Array(3),
       colorJitter: new Uint8Array(1),
       columnShade: new Uint8Array(1),
+      sway: new Uint8Array(1),
     },
   };
 }

@@ -51,7 +51,7 @@ const STREAM_VERTICAL_RADIUS = queryNumber("verticalRadius", 4);
  * at a hard edge. Tuned so exp2 fog is ~95% opaque at the radius.
  */
 const FOG_DENSITY = 0.0022;
-const SKY_COLOR = new THREE.Color(0x92b8d8);
+const SKY_COLOR = new THREE.Color(0xa6c4dd);
 
 const boot = document.querySelector<HTMLElement>("#boot");
 let bootFailure: string | null = null;
@@ -92,7 +92,7 @@ const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPrefere
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.15;
+renderer.toneMappingExposure = 0.95;
 
 const scene = new THREE.Scene();
 scene.background = SKY_COLOR;
@@ -113,10 +113,14 @@ const materials = new BlockMaterialSet();
 // no face there reads as black, and vertical surfaces stay clearly coloured.
 // A dim ambient plus a strong sun gives the opposite — every side face collapses
 // to near-black and the eroded ground looks punched full of holes.
+// Softer than it was. The references read as overcast-bright: the sky carries
+// most of the illumination, the sun adds warmth and direction rather than a
+// hard key, and nothing is blown out. A strong sun against a weak ambient gives
+// the plastic look — flat bright tops, dead sides, no middle.
 materials.setSun(
   new THREE.Vector3(SUN_DIRECTION.x, SUN_DIRECTION.y, SUN_DIRECTION.z).normalize(),
-  new THREE.Color(0xffe9c4),
-  new THREE.Color(0x9db4cc),
+  new THREE.Color(0xffeeda),
+  new THREE.Color(0xa9bccd),
 );
 // The second density is the denser blend the cutout groups use; keep the ratio
 // the art direction was tuned at rather than restating both numbers.
@@ -476,6 +480,7 @@ function frame(): void {
   if (traceMode && !traceComplete && rawDelta > 0 && elapsedMs > 250) frameTimes.push(rawDelta * 1_000);
   moveCamera(delta);
   camera.rotation.set(pitch, yaw, 0);
+  materials.setTime(elapsedMs / 1000);
   if (!capturePaused) lastStats = streamer.update(camera);
   maximumLoadedChunks = Math.max(maximumLoadedChunks, world.loadedChunkCount);
   renderer.render(scene, camera);

@@ -81,9 +81,9 @@ const TREE_DENSITY: Partial<Record<BiomeId, number>> = {
  * them, which needs real gaps.
  */
 const GROUND_COVER_DENSITY: Partial<Record<BiomeId, number>> = {
-  forest: 0.42,
-  "ancient-woods": 0.44,
-  plains: 0.38,
+  forest: 0.55,
+  "ancient-woods": 0.58,
+  plains: 0.5,
   swamp: 0.6,
   marsh: 0.6,
   highlands: 0.45,
@@ -99,8 +99,31 @@ export interface TreeInstance {
   readonly canopyRadiusXZ: number;
   readonly canopyRadiusY: number;
   readonly canopyCenterY: number;
+  /** Horizontal drift of the trunk per voxel of height — the tree's lean. */
+  readonly leanX: number;
+  readonly leanZ: number;
+  /** Branches, each rising from a fraction of the trunk out to a crown lobe. */
+  readonly branches: readonly Branch[];
+  /** Extra crown lobes, offset from the main mass, in voxels. */
+  readonly lobes: readonly Lobe[];
   /** Per-tree salt so two trees in the same cell lattice never share lumps. */
   readonly salt: number;
+}
+
+/** A limb: leaves the trunk at `fromY` and reaches `to`. */
+export interface Branch {
+  readonly fromY: number;
+  readonly toX: number;
+  readonly toY: number;
+  readonly toZ: number;
+  readonly radius: number;
+}
+
+export interface Lobe {
+  readonly dx: number;
+  readonly dy: number;
+  readonly dz: number;
+  readonly radius: number;
 }
 
 function treeCell(value: number): number {
@@ -133,6 +156,43 @@ export function treeAt(
   const trunkRadius = TRUNK_RADIUS_MIN + Math.floor(hashFloat(seed ^ 0x6f0b_2d95, cellX, 1, cellZ) * (TRUNK_RADIUS_SPAN + 1));
   const trunkHeight = TRUNK_HEIGHT_MIN + Math.floor(hashFloat(seed ^ 0x1c9e_4477, cellX, 2, cellZ) * TRUNK_HEIGHT_SPAN);
   const canopyRadiusXZ = CANOPY_RADIUS_MIN + Math.floor(hashFloat(seed ^ 0x39b5_08e2, cellX, 3, cellZ) * CANOPY_RADIUS_SPAN);
+  const salt = hash32(seed ^ 0x4d5a_1e63, cellX, 0, cellZ);
+
+  // Lean. A perfectly vertical trunk is the single loudest tell that a tree was
+  // generated rather than grown; every trunk in the references drifts.
+  const leanX = hashSigned(seed ^ 0x7f4a_2b19, cellX, 4, cellZ) * 0.16;
+  const leanZ = hashSigned(seed ^ 0x1d8c_63f5, cellX, 5, cellZ) * 0.16;
+
+  const canopyRadiusY = Math.round(canopyRadiusXZ * 0.78);
+  const canopyCenterY = groundY + trunkHeight;
+
+  // Limbs out to the crown. Without them the canopy floats on a pole and the
+  // silhouette has a hole where the branches should be.
+  const branchCount = 2 + (hash32(seed ^ 0x3ac1_77b9, cellX, 6, cellZ) % 3);
+  const branches: Branch[] = [];
+  for (let index = 0; index < branchCount; index += 1) {
+    const angle = hashFloat(seed ^ 0x5f2b_11d7, cellX, 10 + index, cellZ) * Math.PI * 2;
+    const fromFraction = 0.5 + hashFloat(seed ^ 0x2ea7_9c31, cellX, 20 + index, cellZ) * 0.38;
+    const reach = canopyRadiusXZ * (0.45 + hashFloat(seed ^ 0x6b19_4d0f, cellX, 30 + index, cellZ) * 0.5);
+    const fromY = groundY + Math.round(trunkHeight * fromFraction);
+    branches.push({
+      fromY,
+      toX: x + Math.round(Math.cos(angle) * reach) + Math.round(leanX * (canopyCenterY - fromY)),
+      toY: fromY + Math.round((canopyCenterY - fromY) * (0.55 + hashFloat(seed ^ 0x11c7_3e85, cellX, 40 + index, cellZ) * 0.7)),
+      toZ: z + Math.round(Math.sin(angle) * reach) + Math.round(leanZ * (canopyCenterY - fromY)),
+      radius: Math.max(1, Math.round(trunkRadius * 0.55)),
+    });
+  }
+
+  // Crown lobes, roughly one per branch, so the mass is a cluster rather than a
+  // single ball with noise on it.
+  const lobes: Lobe[] = branches.map((branch, index) => ({
+    dx: branch.toX - x,
+    dy: branch.toY - canopyCenterY,
+    dz: branch.toZ - z,
+    radius: Math.round(canopyRadiusXZ * (0.5 + hashFloat(seed ^ 0x48f2_7a6d, cellX, 50 + index, cellZ) * 0.32)),
+  }));
+
   return {
     x,
     z,
@@ -140,9 +200,13 @@ export function treeAt(
     trunkRadius,
     trunkHeight,
     canopyRadiusXZ,
-    canopyRadiusY: Math.round(canopyRadiusXZ * 0.78),
-    canopyCenterY: groundY + trunkHeight,
-    salt: hash32(seed ^ 0x4d5a_1e63, cellX, 0, cellZ),
+    canopyRadiusY,
+    canopyCenterY,
+    leanX,
+    leanZ,
+    branches,
+    lobes,
+    salt,
   };
 }
 
@@ -177,11 +241,70 @@ export function treesNear(
  * a canopy bounding box is ~150 000 voxels and this runs for every one of
  * them, so a single integer avalanche is the whole budget.
  */
+/** Squared distance from a point to a segment, for branch capsules. */
+function distanceToSegmentSquared(
+  px: number, py: number, pz: number,
+  ax: number, ay: number, az: number,
+  bx: number, by: number, bz: number,
+): number {
+  const abx = bx - ax;
+  const aby = by - ay;
+  const abz = bz - az;
+  const lengthSquared = abx * abx + aby * aby + abz * abz;
+  const t = lengthSquared === 0 ? 0 : Math.max(0, Math.min(1,
+    ((px - ax) * abx + (py - ay) * aby + (pz - az) * abz) / lengthSquared));
+  const dx = px - (ax + abx * t);
+  const dy = py - (ay + aby * t);
+  const dz = pz - (az + abz * t);
+  return dx * dx + dy * dy + dz * dz;
+}
+
+/**
+ * Trunk and limbs. The trunk leans as it rises and tapers toward the crown; the
+ * branches are capsules from the trunk out to each crown lobe.
+ */
+function trunkOccupied(tree: TreeInstance, x: number, y: number, z: number, trunkTop: number): boolean {
+  if (y >= tree.groundY && y <= trunkTop) {
+    const rise = y - tree.groundY;
+    const centreX = tree.x + tree.leanX * rise;
+    const centreZ = tree.z + tree.leanZ * rise;
+    // Taper: a trunk that keeps its full width to the crown reads as a pillar.
+    const taper = 1 - 0.35 * (rise / Math.max(1, tree.trunkHeight));
+    const radius = Math.max(1, tree.trunkRadius * taper);
+    const dx = x - centreX;
+    const dz = z - centreZ;
+    if (dx * dx + dz * dz <= radius * radius) return true;
+  }
+  for (const branch of tree.branches) {
+    const rise = branch.fromY - tree.groundY;
+    const fromX = tree.x + tree.leanX * rise;
+    const fromZ = tree.z + tree.leanZ * rise;
+    const radius = branch.radius;
+    if (distanceToSegmentSquared(x, y, z, fromX, branch.fromY, fromZ, branch.toX, branch.toY, branch.toZ)
+      <= radius * radius) return true;
+  }
+  return false;
+}
+
 function canopyOccupied(tree: TreeInstance, x: number, y: number, z: number): boolean {
-  const dx = (x - tree.x) / tree.canopyRadiusXZ;
-  const dy = (y - tree.canopyCenterY) / tree.canopyRadiusY;
-  const dz = (z - tree.z) / tree.canopyRadiusXZ;
-  const envelope = dx * dx + dy * dy + dz * dz;
+  // The crown is a cluster: a central mass plus a lobe at the end of each
+  // branch. One ellipsoid, however noisy, always reads as a ball on a stick.
+  const leanShift = (y - tree.groundY);
+  const centreX = tree.x + tree.leanX * leanShift;
+  const centreZ = tree.z + tree.leanZ * leanShift;
+  let envelope = Number.POSITIVE_INFINITY;
+  {
+    const dx = (x - centreX) / tree.canopyRadiusXZ;
+    const dy = (y - tree.canopyCenterY) / tree.canopyRadiusY;
+    const dz = (z - centreZ) / tree.canopyRadiusXZ;
+    envelope = dx * dx + dy * dy + dz * dz;
+  }
+  for (const lobe of tree.lobes) {
+    const dx = (x - (centreX + lobe.dx)) / lobe.radius;
+    const dy = (y - (tree.canopyCenterY + lobe.dy)) / Math.max(1, Math.round(lobe.radius * 0.8));
+    const dz = (z - (centreZ + lobe.dz)) / lobe.radius;
+    envelope = Math.min(envelope, dx * dx + dy * dy + dz * dz);
+  }
 
   // A crown is not an ellipsoid. Distorting the envelope by a coarse lump makes
   // the silhouette irregular at branch scale — roughly a metre — which is what
@@ -243,16 +366,13 @@ export function stampTrees(request: VegetationRequest, size: number): void {
     const firstY = first(minY, tree.groundY);
     const lastY = last(minY, top);
     const trunkTop = tree.groundY + tree.trunkHeight;
-    const trunkRadiusSquared = tree.trunkRadius * tree.trunkRadius;
     for (let iy = firstY; iy <= lastY; iy += 1) {
       const y = minY + iy * step;
       for (let iz = firstZ; iz <= lastZ; iz += 1) {
         const z = minZ + iz * step;
-        const dz = z - tree.z;
         for (let ix = firstX; ix <= lastX; ix += 1) {
           const x = minX + ix * step;
-          const dx = x - tree.x;
-          if (y <= trunkTop && dx * dx + dz * dz <= trunkRadiusSquared) {
+          if (trunkOccupied(tree, x, y, z, trunkTop)) {
             place(ix, iy, iz, WORLDGEN_BLOCK_ID.oakLog);
             continue;
           }
@@ -271,10 +391,21 @@ export function stampTrees(request: VegetationRequest, size: number): void {
 export function groundCoverHeight(seed: number, x: number, z: number, biome: BiomeId): number {
   const density = GROUND_COVER_DENSITY[biome] ?? 0;
   if (density <= 0) return 0;
-  // Two scales of clumping: broad patches, then per-column thinning. Without
-  // the patches the field reads as uniform static rather than as meadow.
-  const patch = hashFloat(seed ^ 0x0d3a_55c1, x >> 5, 0, z >> 5) * 0.5 + 0.75;
-  if (hashFloat(seed ^ 0x5bd1_e995, x, 0, z) >= density * patch) return 0;
+  /*
+   * Tall grass grows in *clumps*, not as a uniform pelt.
+   *
+   * The references are mostly plain grass surface with tufts gathered in
+   * patches, plus bare rock and dirt. Thinning a uniform field per column, as
+   * this did, gives an even stubble everywhere — the whole ground reads as one
+   * material and there is nothing for the tufts to stand out against.
+   *
+   * So: a broad patch field gates whole areas out entirely, and only inside a
+   * patch does the per-column draw apply.
+   */
+  const patch = hashFloat(seed ^ 0x0d3a_55c1, x >> 4, 0, z >> 4);
+  if (patch < 0.45) return 0;
+  const patchStrength = (patch - 0.45) / 0.55;
+  if (hashFloat(seed ^ 0x5bd1_e995, x, 0, z) >= density * patchStrength) return 0;
   // Per-column jitter dominates the patch clump: neighbouring blades of equal
   // height merge into one quad and the field flattens into slabs. Varying
   // height per column is what keeps them reading as separate blades.

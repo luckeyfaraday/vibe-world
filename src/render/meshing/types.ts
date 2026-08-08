@@ -28,6 +28,8 @@ export interface BlockMeshDef {
   readonly colorJitter: number;
   /** Shade per column rather than per 2x2x2 cell; see materials/palette.ts. */
   readonly columnShade: boolean;
+  /** Bends in the wind; the vertex shader displaces it. */
+  readonly sway: boolean;
 }
 
 export interface MeshingTables {
@@ -41,6 +43,8 @@ export interface MeshingTables {
   readonly colorJitter: Uint8Array;
   /** 1 when the block shades per column. Indexed by BlockId. */
   readonly columnShade: Uint8Array;
+  /** 1 when the block bends in the wind. Indexed by BlockId. */
+  readonly sway: Uint8Array;
 }
 
 export interface MeshingInput {
@@ -82,6 +86,7 @@ export function createMeshingTables(definitions: readonly BlockMeshDef[]): Meshi
   const color = new Uint8Array((maxId + 1) * 3);
   const colorJitter = new Uint8Array(maxId + 1);
   const columnShade = new Uint8Array(maxId + 1);
+  const sway = new Uint8Array(maxId + 1);
   for (const definition of definitions) {
     opaque[definition.id] = definition.opaque ? 1 : 0;
     group[definition.id] = Math.max(0, RENDER_GROUPS.indexOf(definition.group));
@@ -90,6 +95,7 @@ export function createMeshingTables(definitions: readonly BlockMeshDef[]): Meshi
     color[definition.id * 3 + 2] = definition.color[2] ?? 0;
     colorJitter[definition.id] = Math.round(Math.max(0, Math.min(1, definition.colorJitter)) * 255);
     columnShade[definition.id] = definition.columnShade ? 1 : 0;
+    sway[definition.id] = definition.sway ? 1 : 0;
   }
-  return { opaque, group, color, colorJitter, columnShade };
+  return { opaque, group, color, colorJitter, columnShade, sway };
 }

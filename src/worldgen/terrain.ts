@@ -153,7 +153,12 @@ export function terrainHeight(seed: number, x: number, z: number, graph?: Region
  */
 export function surfaceErosionAt(seed: number, x: number, z: number, sample: TerrainSample): number {
   if (sample.edgeCliff || sample.oceanShelf || sample.height <= SEA_LEVEL) return 0;
-  return Math.round(valueNoise2(seed ^ 0x2c1b_3f57, x / 14, z / 14) * SURFACE_EROSION);
+  // Two octaves. One smooth field, however long its wavelength, still quantises
+  // into bands — it just moves the contour lines from the hill's scale to the
+  // noise's. The fine octave breaks them up, which is what "eroded" means here.
+  const broad = valueNoise2(seed ^ 0x2c1b_3f57, x / 14, z / 14);
+  const fine = valueNoise2(seed ^ 0x51a3_9d27, x / 3.5, z / 3.5);
+  return Math.round(broad * SURFACE_EROSION + fine * 0.85);
 }
 
 /** The surface as actually built: smooth height plus erosion. */

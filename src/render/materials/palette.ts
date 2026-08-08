@@ -37,13 +37,19 @@ export interface VoxelColor {
    * blade has to merge in.
    */
   readonly columnShade?: boolean;
+  /**
+   * Bends in the wind. Grass in the references is never still, and a meadow of
+   * rigid spikes reads as plastic however well it is coloured.
+   */
+  readonly sway?: boolean;
 }
 
-function color(hex: number, jitter: number, columnShade = false): VoxelColor {
+function color(hex: number, jitter: number, columnShade = false, sway = false): VoxelColor {
   return Object.freeze({
     rgb: Object.freeze([(hex >> 16) & 0xff, (hex >> 8) & 0xff, hex & 0xff] as const),
     jitter,
     columnShade,
+    sway,
   });
 }
 
@@ -73,10 +79,10 @@ export const BLOCK_COLORS: Readonly<Record<string, VoxelColor>> = Object.freeze(
   pine_log: color(0x5a3f28, 0.20),
   pine_leaves: color(0x3c6630, 0.30),
   forest_ground_cover: color(0x5f8f38, 0.28),
-  grass_blade: color(0x86b241, 0.42, true),
-  flower_violet: color(0x8a5fc0, 0.08, true),
-  flower_red: color(0xc0392b, 0.08, true),
-  flower_orange: color(0xe08a2a, 0.08, true),
+  grass_blade: color(0x86b241, 0.42, true, true),
+  flower_violet: color(0x8a5fc0, 0.08, true, true),
+  flower_red: color(0xc0392b, 0.08, true, true),
+  flower_orange: color(0xe08a2a, 0.08, true, true),
   coal_ore: color(0x4a4a4e, 0.18),
   iron_ore: color(0xa08a72, 0.18),
   copper_ore: color(0x9a7a52, 0.18),

@@ -27,6 +27,7 @@ interface MaskCell {
   readonly group: number;
   readonly color: number;
   readonly light: number;
+  readonly sway: number;
   readonly ao: readonly [number, number, number, number];
 }
 
@@ -114,6 +115,15 @@ function buildCell(input: MeshingInput, face: FaceDirection, d: number, u: numbe
   ];
   const group = input.tables.group[id] ?? 0;
   const light = sample(input.light, block[0], block[1], block[2]);
+  // Sway grows with height up the blade, so a tuft bends at the tip and stays
+  // rooted at the base. Counting the like voxels below is cheap — a blade is a
+  // handful of voxels tall — and needs no extra channel from the generator.
+  let sway = 0;
+  if ((input.tables.sway[id] ?? 0) === 1) {
+    let below = 0;
+    while (below < 15 && sample(input.blocks, block[0], block[1] - below - 1, block[2]) === id) below += 1;
+    sway = Math.min(15, below * 3 + 2);
+  }
   // Padded neighbourhood coordinates are offset by one from the chunk's own
   // local space, and the shade has to be keyed to the *world* voxel so it does
   // not shift when a chunk boundary moves.
@@ -126,7 +136,7 @@ function buildCell(input: MeshingInput, face: FaceDirection, d: number, u: numbe
   );
   // Colour joins the merge key: two voxels of the same block in different shade
   // cells must not be merged into one quad, or the mottling disappears.
-  return { key: `${id}/${color}/${group}/${light}/${ao.join("")}`, group, color, light, ao };
+  return { key: `${id}/${color}/${group}/${light}/${sway}/${ao.join("")}`, group, color, light, sway, ao };
 }
 
 function sameCell(left: MaskCell | null, right: MaskCell | null): boolean {
@@ -160,7 +170,7 @@ function emitQuad(
     const position = positions[corner];
     if (!position) continue;
     builder.attr0.push(packVertex(position[0], position[1], position[2], face, cell.ao[corner] ?? 0, corner));
-    builder.attr1.push(packMaterialLight(cell.light));
+    builder.attr1.push(packMaterialLight(cell.light, cell.sway));
     builder.attr2.push(cell.color);
   }
   // Choose the diagonal using AO sums to avoid a bright interpolation seam.
@@ -240,6 +250,7 @@ function uniformFastMesh(input: MeshingInput): MeshingResult | null {
         input.position.cz * CHUNK_SIZE,
       ),
       light: firstLight,
+      sway: 0,
       ao: [0, 0, 0, 0],
     };
     const depth = config.normal[config.axis] > 0 ? CHUNK_SIZE - 1 : 0;

@@ -4,7 +4,7 @@ import { CAVE_PASS_CODE, createCaveSampler } from "./caves";
 import { SURFACE_EROSION } from "./constants";
 import { WORLDGEN_BLOCK_ID } from "./blocks";
 import { alphaRegionGraph } from "./regions";
-import { hash32 } from "./random";
+import { hash32, hashFloat } from "./random";
 import { placedStructures, stampStructures } from "./structures";
 import { erodedSurfaceHeight, sampleTerrain, surfaceErosionAt } from "./terrain";
 import type { BiomeId } from "./types";
@@ -56,6 +56,8 @@ export function generate(seed: number, cx: number, cy: number, cz: number): Pale
    * the exact shape of the erosion noise.
    */
   const litSurfaces = new Int16Array(CHUNK_SIZE * CHUNK_SIZE);
+  /** 1 where the surface came out bare stone, so nothing plants there. */
+  const rockColumns = new Uint8Array(CHUNK_SIZE * CHUNK_SIZE);
   const worldMinY = cy * CHUNK_SIZE;
   const worldMinX = cx * CHUNK_SIZE;
   const worldMinZ = cz * CHUNK_SIZE;
@@ -88,6 +90,60 @@ export function generate(seed: number, cx: number, cy: number, cz: number): Pale
     (pad) => worldX >= pad.minX && worldX <= pad.maxX && worldZ >= pad.minZ && worldZ <= pad.maxZ,
   );
 
+  /**
+   * Surface heights over the chunk plus a one-voxel margin and the band the sun
+   * march reaches into, sampled once.
+   *
+   * Serves two readers. The sun march needs the up-sun band: doing it per
+   * column per step costs sixteen thousand terrain samples a chunk and tripled
+   * generation time. The surface classifier needs the one-voxel margin, so it
+   * can take a slope from the neighbours of every column in the chunk.
+   */
+  const BAND_MARGIN = 3;
+  const bandW = CHUNK_SIZE + BAND_MARGIN + Math.ceil(SHADOW_MARCH * SUN_STEP_X) + 2;
+  const bandD = CHUNK_SIZE + BAND_MARGIN + Math.ceil(SHADOW_MARCH * SUN_STEP_Z) + 2;
+  const band = new Int16Array(bandW * bandD);
+  for (let bz = 0; bz < bandD; bz += 1) {
+    for (let bx = 0; bx < bandW; bx += 1) {
+      const sampleX = worldMinX - BAND_MARGIN + bx;
+      const sampleZ = worldMinZ - BAND_MARGIN + bz;
+      band[bx + bz * bandW] = sampleX >= 0 && sampleX < WORLD_EXTENT && sampleZ >= 0 && sampleZ < WORLD_EXTENT
+        ? erodedSurfaceHeight(normalizedSeed, sampleX, sampleZ, graph)
+        : -1;
+    }
+  }
+  /** Height at a chunk-local position, or undefined outside the world. */
+  const bandHeight = (localX: number, localZ: number): number | undefined => {
+    const ix = Math.round(localX) + BAND_MARGIN;
+    const iz = Math.round(localZ) + BAND_MARGIN;
+    if (ix < 0 || ix >= bandW || iz < 0 || iz >= bandD) return undefined;
+    const value = band[ix + iz * bandW] ?? -1;
+    return value < 0 ? undefined : value;
+  };
+
+  /**
+   * Steepness of a column, in voxels of rise per voxel travelled.
+   *
+   * This is what decides rock from grass. In the references a hillside is bare
+   * layered stone wherever it is steep and grass wherever it is not — the two
+   * are never mixed arbitrarily, and a world with grass draped over every slope
+   * regardless of angle reads as a golf course.
+   */
+  const slopeAt = (localX: number, localZ: number): number => {
+    const here = bandHeight(localX, localZ);
+    if (here === undefined) return 0;
+    let steepest = 0;
+    // Measured over three voxels, not one. Adjacent columns on a natural hill
+    // differ by nought or one whatever the slope, because the erosion noise
+    // swamps the gradient; a one-voxel baseline can only ever report roughness.
+    for (const [dx, dz] of [[3, 0], [-3, 0], [0, 3], [0, -3]] as const) {
+      const neighbour = bandHeight(localX + dx, localZ + dz);
+      if (neighbour === undefined) continue;
+      steepest = Math.max(steepest, Math.abs(here - neighbour));
+    }
+    return steepest;
+  };
+
   for (let z = 0; z < CHUNK_SIZE; z += 1) {
     for (let x = 0; x < CHUNK_SIZE; x += 1) {
       const worldX = worldMinX + x;
@@ -106,6 +162,15 @@ export function generate(seed: number, cx: number, cy: number, cz: number): Pale
         ? terrain.height
         : terrain.height + surfaceErosionAt(normalizedSeed, worldX, worldZ, terrain);
       litSurfaces[columnIndex] = filledHeight;
+      // Steep ground is bare stone; gentle ground grows. A little noise on the
+      // threshold keeps the boundary from tracing a clean contour, and scatters
+      // outcrops onto flatter ground the way the references do.
+      const steepness = slopeAt(x, z);
+      const outcrop = hashFloat(normalizedSeed ^ 0x6c8e_31b7, worldX >> 3, 0, worldZ >> 3);
+      // Rise over three voxels: about one in two counts as a rock face, and
+      // outcrops break through on merely rolling ground now and then.
+      const rocky = steepness >= 5 + outcrop * 3 || (steepness >= 3 && outcrop > 0.86);
+      rockColumns[columnIndex] = rocky ? 1 : 0;
       for (let y = 0; y < CHUNK_SIZE; y += 1) {
         const worldY = worldMinY + y;
         let block = AIR;
@@ -113,6 +178,7 @@ export function generate(seed: number, cx: number, cy: number, cz: number): Pale
           if (terrain.edgeCliff || worldY < filledHeight - 3 || terrain.oceanShelf) block = STONE;
           else if (worldY < filledHeight) block = DIRT;
           else if (terrain.biome === "coast") block = SAND;
+          else if (rocky) block = STONE;
           else block = terrain.biome === "plains" ? PLAINS_GRASS : GRASS;
         } else if (worldY <= SEA_LEVEL) {
           block = WATER;
@@ -193,6 +259,8 @@ export function generate(seed: number, cx: number, cy: number, cz: number): Pale
       // Grass planted across its mouth seals the only way into the cave
       // network, which no amount of looking at the surface would reveal.
       if (entranceColumn(x, z)) continue;
+      // Nothing takes root on bare rock.
+      if (rockColumns[columnIndex] === 1) continue;
       const biome = biomeAt(worldX, worldZ);
       const bladeHeight = groundCoverHeight(normalizedSeed, worldX, worldZ, biome);
       for (let blade = 1; blade <= bladeHeight; blade += 1) {
@@ -237,35 +305,6 @@ export function generate(seed: number, cx: number, cy: number, cz: number): Pale
    * a canopy usually sits in a different sub-chunk from the ground it shades
    * and generation only ever sees one chunk at a time.
    */
-  /**
-   * Surface heights over the chunk plus the band the sun march reaches into,
-   * sampled once.
-   *
-   * Marching `erodedSurfaceHeight` per column per step costs sixteen thousand
-   * terrain samples a chunk and tripled generation time — enough to time the
-   * suite out. Neighbouring columns march over almost the same ground, so one
-   * shared band serves them all for about a quarter of the work.
-   */
-  const bandW = CHUNK_SIZE + Math.ceil(SHADOW_MARCH * SUN_STEP_X) + 2;
-  const bandD = CHUNK_SIZE + Math.ceil(SHADOW_MARCH * SUN_STEP_Z) + 2;
-  const band = new Int16Array(bandW * bandD);
-  for (let bz = 0; bz < bandD; bz += 1) {
-    for (let bx = 0; bx < bandW; bx += 1) {
-      const sampleX = worldMinX + bx;
-      const sampleZ = worldMinZ + bz;
-      band[bx + bz * bandW] = sampleX >= 0 && sampleX < WORLD_EXTENT && sampleZ >= 0 && sampleZ < WORLD_EXTENT
-        ? erodedSurfaceHeight(normalizedSeed, sampleX, sampleZ, graph)
-        : -1;
-    }
-  }
-  const bandHeight = (bx: number, bz: number): number | undefined => {
-    const ix = Math.round(bx);
-    const iz = Math.round(bz);
-    if (ix < 0 || ix >= bandW || iz < 0 || iz >= bandD) return undefined;
-    const value = band[ix + iz * bandW] ?? -1;
-    return value < 0 ? undefined : value;
-  };
-
   const columnSkylight = new Uint8Array(CHUNK_SIZE * CHUNK_SIZE).fill(15);
   for (let z = 0; z < CHUNK_SIZE; z += 1) {
     for (let x = 0; x < CHUNK_SIZE; x += 1) {
