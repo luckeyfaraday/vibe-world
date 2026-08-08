@@ -21,6 +21,7 @@ export function meshDefinitionsFromRegistry(registry: BlockRegistry): BlockMeshD
       group: definition.name === "water" ? "water" : definition.opaque ? "opaque" : "transparent",
       color: palette.rgb,
       colorJitter: palette.jitter,
+      columnShade: palette.columnShade ?? false,
     };
   });
 }
@@ -93,7 +94,7 @@ void main() {
   // makes no difference to the ground beneath it — which is the opposite of the
   // references, where that shade is most of the depth in the image. The
   // residual term is bounced light, which does reach under a crown.
-  vec3 lighting = ambientColor * (0.18 + 0.82 * sky) + sunColor * sun + blockLight;
+  vec3 lighting = ambientColor * (0.38 + 0.62 * sky) + sunColor * sun + blockLight;
   // The classic three-neighbour voxel AO curve deliberately keeps the deepest
   // corner dark enough to read beneath foliage and at concave masonry joins.
   float ao = mix(1.0, mix(1.0, 0.42, vAo), aoStrength);

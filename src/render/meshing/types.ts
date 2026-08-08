@@ -26,6 +26,8 @@ export interface BlockMeshDef {
   readonly color: readonly [number, number, number];
   /** Peak-to-peak brightness spread across the shades, as a fraction of base. */
   readonly colorJitter: number;
+  /** Shade per column rather than per 2x2x2 cell; see materials/palette.ts. */
+  readonly columnShade: boolean;
 }
 
 export interface MeshingTables {
@@ -37,6 +39,8 @@ export interface MeshingTables {
   readonly color: Uint8Array;
   /** Jitter fraction per BlockId, quantised to 1/255. */
   readonly colorJitter: Uint8Array;
+  /** 1 when the block shades per column. Indexed by BlockId. */
+  readonly columnShade: Uint8Array;
 }
 
 export interface MeshingInput {
@@ -77,6 +81,7 @@ export function createMeshingTables(definitions: readonly BlockMeshDef[]): Meshi
   const group = new Uint8Array(maxId + 1);
   const color = new Uint8Array((maxId + 1) * 3);
   const colorJitter = new Uint8Array(maxId + 1);
+  const columnShade = new Uint8Array(maxId + 1);
   for (const definition of definitions) {
     opaque[definition.id] = definition.opaque ? 1 : 0;
     group[definition.id] = Math.max(0, RENDER_GROUPS.indexOf(definition.group));
@@ -84,6 +89,7 @@ export function createMeshingTables(definitions: readonly BlockMeshDef[]): Meshi
     color[definition.id * 3 + 1] = definition.color[1] ?? 0;
     color[definition.id * 3 + 2] = definition.color[2] ?? 0;
     colorJitter[definition.id] = Math.round(Math.max(0, Math.min(1, definition.colorJitter)) * 255);
+    columnShade[definition.id] = definition.columnShade ? 1 : 0;
   }
-  return { opaque, group, color, colorJitter };
+  return { opaque, group, color, colorJitter, columnShade };
 }

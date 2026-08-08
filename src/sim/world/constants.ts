@@ -60,3 +60,13 @@ export const TICK_SECONDS = 1 / TICK_RATE;
 
 /** Light channels are 4 bits each. */
 export const MAX_LIGHT = 15;
+
+/**
+ * Direction *toward* the sun, normalised. Shared because the generator bakes
+ * shadows against it and the renderer shades against it, and a shadow cast in
+ * one direction while the light comes from another is worse than no shadow.
+ *
+ * Low and to one side: a high sun casts shadows straight down, where nothing
+ * can see them. The references are lit at a raking angle.
+ */
+export const SUN_DIRECTION = Object.freeze({ x: 0.46, y: 0.72, z: 0.52 });

@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { CHUNK_SIZE, SEA_LEVEL, VOXELS_PER_METRE, WORLD_EXTENT } from "@sim/world/constants";
+import { CHUNK_SIZE, SEA_LEVEL, SUN_DIRECTION, VOXELS_PER_METRE, WORLD_EXTENT } from "@sim/world/constants";
 import { VoxelWorld } from "@sim/world/world";
 import { BlockMaterialSet, meshDefinitionsFromRegistry } from "@render/materials/BlockMaterial";
 import { ChunkStreamer } from "@render/streaming/ChunkStreamer";
@@ -114,7 +114,7 @@ const materials = new BlockMaterialSet();
 // A dim ambient plus a strong sun gives the opposite — every side face collapses
 // to near-black and the eroded ground looks punched full of holes.
 materials.setSun(
-  new THREE.Vector3(0.45, 0.85, 0.3).normalize(),
+  new THREE.Vector3(SUN_DIRECTION.x, SUN_DIRECTION.y, SUN_DIRECTION.z).normalize(),
   new THREE.Color(0xffe9c4),
   new THREE.Color(0x9db4cc),
 );

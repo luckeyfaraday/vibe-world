@@ -27,12 +27,23 @@ export interface VoxelColor {
   readonly rgb: readonly [number, number, number];
   /** Peak-to-peak brightness spread across the shades, as a fraction of base. */
   readonly jitter: number;
+  /**
+   * Shade per *column* rather than per 2x2x2 cell.
+   *
+   * For anything built as one-voxel towers — grass blades, flowers — the cell
+   * shade makes neighbouring blades share a colour and the meadow flattens to
+   * two or three greens. Keyed on x/z alone each blade gets its own shade and
+   * still merges cleanly up its own height, which is the only direction a
+   * blade has to merge in.
+   */
+  readonly columnShade?: boolean;
 }
 
-function color(hex: number, jitter: number): VoxelColor {
+function color(hex: number, jitter: number, columnShade = false): VoxelColor {
   return Object.freeze({
     rgb: Object.freeze([(hex >> 16) & 0xff, (hex >> 8) & 0xff, hex & 0xff] as const),
     jitter,
+    columnShade,
   });
 }
 
@@ -62,10 +73,10 @@ export const BLOCK_COLORS: Readonly<Record<string, VoxelColor>> = Object.freeze(
   pine_log: color(0x5a3f28, 0.20),
   pine_leaves: color(0x3c6630, 0.30),
   forest_ground_cover: color(0x5f8f38, 0.28),
-  grass_blade: color(0x86b241, 0.30),
-  flower_violet: color(0x8a5fc0, 0.08),
-  flower_red: color(0xc0392b, 0.08),
-  flower_orange: color(0xe08a2a, 0.08),
+  grass_blade: color(0x86b241, 0.42, true),
+  flower_violet: color(0x8a5fc0, 0.08, true),
+  flower_red: color(0xc0392b, 0.08, true),
+  flower_orange: color(0xe08a2a, 0.08, true),
   coal_ore: color(0x4a4a4e, 0.18),
   iron_ore: color(0xa08a72, 0.18),
   copper_ore: color(0x9a7a52, 0.18),
@@ -82,10 +93,10 @@ export const FALLBACK_COLOR: VoxelColor = color(0xff00ff, 0);
  * runs survive; hashed so it is stable per world position and identical in
  * every worker.
  */
-export function shadeIndexAt(x: number, y: number, z: number): number {
-  const cx = Math.floor(x / SHADE_CELL);
-  const cy = Math.floor(y / SHADE_CELL);
-  const cz = Math.floor(z / SHADE_CELL);
+export function shadeIndexAt(x: number, y: number, z: number, columnShade = false): number {
+  const cx = columnShade ? Math.floor(x) : Math.floor(x / SHADE_CELL);
+  const cy = columnShade ? 0 : Math.floor(y / SHADE_CELL);
+  const cz = columnShade ? Math.floor(z) : Math.floor(z / SHADE_CELL);
   let h = (cx * 0x27d4eb2d) ^ (cy * 0x165667b1) ^ (cz * 0x9e3779b9);
   h = Math.imul(h ^ (h >>> 15), 0x85ebca6b);
   h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);

@@ -1,4 +1,4 @@
-import { CHUNK_SIZE, COLUMN_HEIGHT, SEA_LEVEL, WORLD_EXTENT } from "../sim/world/constants";
+import { CHUNK_SIZE, COLUMN_HEIGHT, SEA_LEVEL, SUN_DIRECTION, WORLD_EXTENT } from "../sim/world/constants";
 import { blockIndex, PaletteSubChunk } from "../sim/world/palette";
 import { CAVE_PASS_CODE, createCaveSampler } from "./caves";
 import { SURFACE_EROSION } from "./constants";
@@ -6,9 +6,16 @@ import { WORLDGEN_BLOCK_ID } from "./blocks";
 import { alphaRegionGraph } from "./regions";
 import { hash32 } from "./random";
 import { placedStructures, stampStructures } from "./structures";
-import { sampleTerrain, surfaceErosionAt } from "./terrain";
+import { erodedSurfaceHeight, sampleTerrain, surfaceErosionAt } from "./terrain";
 import type { BiomeId } from "./types";
 import { flowerAt, groundCoverHeight, MAX_GROUND_COVER_HEIGHT, stampTrees, treesNear } from "./vegetation";
+
+/** Ground-plane travel per voxel of height, toward the sun. */
+const SUN_STEP_X = SUN_DIRECTION.x / SUN_DIRECTION.y;
+const SUN_STEP_Z = SUN_DIRECTION.z / SUN_DIRECTION.y;
+/** Reach and stride of the terrain sun march, in voxels. */
+const SHADOW_MARCH = 48;
+const SHADOW_STEP = 3;
 
 const AIR = 0;
 const STONE = 1;
@@ -202,13 +209,19 @@ export function generate(seed: number, cx: number, cy: number, cz: number): Pale
     }
   }
 
+  /**
+   * How far a crown's shadow can land from its trunk. `treesNear` widens by the
+   * canopy reach, which is enough to *stamp* a tree but not to shade a chunk it
+   * does not overlap — and without this the shadows stop dead at chunk borders.
+   */
+  const SHADOW_REACH = 96;
   const trees = treesNear(
     normalizedSeed,
     graph,
-    worldMinX,
-    worldMinX + CHUNK_SIZE - 1,
-    worldMinZ,
-    worldMinZ + CHUNK_SIZE - 1,
+    worldMinX - SHADOW_REACH,
+    worldMinX + CHUNK_SIZE - 1 + SHADOW_REACH,
+    worldMinZ - SHADOW_REACH,
+    worldMinZ + CHUNK_SIZE - 1 + SHADOW_REACH,
     biomeAt,
   );
 
@@ -224,26 +237,78 @@ export function generate(seed: number, cx: number, cy: number, cz: number): Pale
    * a canopy usually sits in a different sub-chunk from the ground it shades
    * and generation only ever sees one chunk at a time.
    */
+  /**
+   * Surface heights over the chunk plus the band the sun march reaches into,
+   * sampled once.
+   *
+   * Marching `erodedSurfaceHeight` per column per step costs sixteen thousand
+   * terrain samples a chunk and tripled generation time — enough to time the
+   * suite out. Neighbouring columns march over almost the same ground, so one
+   * shared band serves them all for about a quarter of the work.
+   */
+  const bandW = CHUNK_SIZE + Math.ceil(SHADOW_MARCH * SUN_STEP_X) + 2;
+  const bandD = CHUNK_SIZE + Math.ceil(SHADOW_MARCH * SUN_STEP_Z) + 2;
+  const band = new Int16Array(bandW * bandD);
+  for (let bz = 0; bz < bandD; bz += 1) {
+    for (let bx = 0; bx < bandW; bx += 1) {
+      const sampleX = worldMinX + bx;
+      const sampleZ = worldMinZ + bz;
+      band[bx + bz * bandW] = sampleX >= 0 && sampleX < WORLD_EXTENT && sampleZ >= 0 && sampleZ < WORLD_EXTENT
+        ? erodedSurfaceHeight(normalizedSeed, sampleX, sampleZ, graph)
+        : -1;
+    }
+  }
+  const bandHeight = (bx: number, bz: number): number | undefined => {
+    const ix = Math.round(bx);
+    const iz = Math.round(bz);
+    if (ix < 0 || ix >= bandW || iz < 0 || iz >= bandD) return undefined;
+    const value = band[ix + iz * bandW] ?? -1;
+    return value < 0 ? undefined : value;
+  };
+
   const columnSkylight = new Uint8Array(CHUNK_SIZE * CHUNK_SIZE).fill(15);
   for (let z = 0; z < CHUNK_SIZE; z += 1) {
     for (let x = 0; x < CHUNK_SIZE; x += 1) {
       const worldX = worldMinX + x;
       const worldZ = worldMinZ + z;
+      const surface = litSurfaces[x + z * CHUNK_SIZE] ?? 0;
       let cover = 0;
       for (const tree of trees) {
-        const dx = worldX - tree.x;
-        const dz = worldZ - tree.z;
-        const reach = tree.canopyRadiusXZ;
-        const distance = Math.hypot(dx, dz);
+        // Where the crown's shadow actually lands, not what sits directly
+        // overhead. Straight-down cover darkens the ground under the tree,
+        // which is invisible from anywhere you can stand; an offset shadow is
+        // the thing the eye reads as sunlight.
+        const drop = Math.max(0, tree.canopyCenterY - surface) / SUN_DIRECTION.y;
+        const shadowX = tree.x - SUN_DIRECTION.x * drop;
+        const shadowZ = tree.z - SUN_DIRECTION.z * drop;
+        // The penumbra widens with the drop: a crown ten metres up throws a
+        // much softer edge than one at head height.
+        const reach = tree.canopyRadiusXZ + drop * 0.18;
+        const distance = Math.hypot(worldX - shadowX, worldZ - shadowZ);
         if (distance > reach) continue;
-        // Denser toward the trunk, feathered at the rim, so the shade has a
-        // soft edge instead of a hard disc.
         cover += 1 - (distance / reach) ** 2;
       }
+      // Terrain shadowing itself. Every voxel of a hillside presents the same
+      // flat top face, so the normal-dot-sun term gives a broad slope no
+      // shading at all and it renders as a flat cut-out. Marching the surface
+      // toward the sun is what makes a hill read as a hill.
+      let terrainShadow = 0;
+      for (let step = SHADOW_STEP; step <= SHADOW_MARCH; step += SHADOW_STEP) {
+        const ridge = bandHeight(x + SUN_STEP_X * step, z + SUN_STEP_Z * step);
+        if (ridge === undefined) break;
+        // How far the blocker rises above the ray at this distance.
+        const over = ridge - (surface + step);
+        if (over > 0) {
+          terrainShadow = Math.max(terrainShadow, Math.min(1, over / 6));
+          if (terrainShadow >= 1) break;
+        }
+      }
+      if (terrainShadow > 0) cover += terrainShadow * 1.6;
+
       if (cover <= 0) continue;
       // Overlapping crowns stack, but never to pitch black: a forest floor in
       // the references still reads green, just several stops down.
-      const light = Math.round(15 * Math.max(0.22, Math.exp(-cover * 0.9)));
+      const light = Math.round(15 * Math.max(0.3, Math.exp(-cover * 0.75)));
       columnSkylight[x + z * CHUNK_SIZE] = Math.max(3, Math.min(15, light));
     }
   }

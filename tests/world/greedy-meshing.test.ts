@@ -9,10 +9,10 @@ function input(): MeshingInput {
     blocks: new Uint16Array(PADDED_CHUNK_SIZE ** 3),
     light: new Uint16Array(PADDED_CHUNK_SIZE ** 3),
     tables: createMeshingTables([
-      { id: 0, opaque: false, group: "opaque", color: [0, 0, 0], colorJitter: 0 },
+      { id: 0, opaque: false, group: "opaque", color: [0, 0, 0], colorJitter: 0, columnShade: false },
       // Zero jitter keeps this suite about geometry: with jitter the shade
       // joins the merge key and quad counts would depend on the palette.
-      { id: 1, opaque: true, group: "opaque", color: [128, 128, 128], colorJitter: 0 },
+      { id: 1, opaque: true, group: "opaque", color: [128, 128, 128], colorJitter: 0, columnShade: false },
     ]),
   };
 }

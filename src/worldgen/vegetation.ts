@@ -18,8 +18,14 @@ import type { BiomeId, RegionGraph } from "./types";
  * across, a grass blade 1–2 voxels wide and 4–12 tall.
  */
 
-/** One candidate tree per 6 m cell; density then thins them per biome. */
-const TREE_CELL = voxels(6);
+/**
+ * One candidate tree per 4 m cell; density then thins them per biome.
+ *
+ * A forest in the references is a *closed* canopy — the crowns touch, the
+ * ground is in continuous shade, and sky shows only in gaps. At 9 m spacing the
+ * trees stood alone in a meadow and every shadow fell between them.
+ */
+const TREE_CELL = voxels(4);
 /**
  * Trunk half-width in voxels: 2-3, so a trunk reads 4-6 voxels across, i.e.
  * 50-75 cm.
@@ -56,9 +62,9 @@ export const MAX_VEGETATION_HEIGHT = TRUNK_HEIGHT_MIN + TRUNK_HEIGHT_SPAN
   + 2 * (CANOPY_RADIUS_MIN + CANOPY_RADIUS_SPAN);
 
 const TREE_DENSITY: Partial<Record<BiomeId, number>> = {
-  forest: 0.62,
-  "ancient-woods": 0.7,
-  plains: 0.07,
+  forest: 0.8,
+  "ancient-woods": 0.88,
+  plains: 0.05,
   swamp: 0.3,
   marsh: 0.2,
   highlands: 0.15,

@@ -45,7 +45,7 @@ interface GroupBuilder {
 function voxelColor(input: MeshingInput, id: number, worldX: number, worldY: number, worldZ: number): number {
   const base = input.tables.color;
   const jitter = (input.tables.colorJitter[id] ?? 0) / 255;
-  const shade = shadeIndexAt(worldX, worldY, worldZ);
+  const shade = shadeIndexAt(worldX, worldY, worldZ, (input.tables.columnShade[id] ?? 0) === 1);
   const scale = 1 + (shade / (SHADE_COUNT - 1) - 0.5) * jitter;
   const channel = (offset: number): number => {
     const value = Math.round((base[id * 3 + offset] ?? 0) * scale);
