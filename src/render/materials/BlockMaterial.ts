@@ -69,7 +69,12 @@ void main() {
   // Wind. Driven by world position so gusts travel across the meadow as one
   // field instead of each chunk waving to its own beat, and scaled by the sway
   // nibble so a blade bends at the tip and stays rooted.
-  float sway = float(attr1 & 15u) / 15.0;
+  // Rise above the blade's root in voxels. Quadratic, so the bend is almost
+  // nothing near the ground and grows toward the tip: that is the shape grass
+  // actually takes, and it keeps any residual mismatch between neighbouring
+  // blades far below a pixel down where they meet the ground.
+  float rise = float(attr1 & 15u);
+  float sway = rise * rise / 64.0;
   if (sway > 0.0) {
     vec3 worldPosition = (modelMatrix * vec4(p, 1.0)).xyz;
     float gust = 0.65 + 0.35 * sin(worldPosition.x * 0.012 + worldPosition.z * 0.009 + time * 0.55);

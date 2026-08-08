@@ -27,7 +27,9 @@ interface MaskCell {
   readonly group: number;
   readonly color: number;
   readonly light: number;
-  readonly sway: number;
+  /** Bends in the wind; `bladeRoot` is then the chunk-local y it is rooted at. */
+  readonly sways: boolean;
+  readonly bladeRoot: number;
   readonly ao: readonly [number, number, number, number];
 }
 
@@ -90,6 +92,25 @@ function vertexAo(input: MeshingInput, block: Vector3, config: FaceConfig, uSign
   return a && b ? 3 : Number(a) + Number(b) + Number(c);
 }
 
+/**
+ * The y a blade is rooted at, in chunk-local space.
+ *
+ * The wind displacement has to be a function of the *vertex*, not the voxel. A
+ * per-voxel sway moves the whole blade rigidly, tearing it off the ground — and
+ * the ground's top face is culled underneath, so the gap shows straight through
+ * the world. Stacked voxels of one blade would each move differently too,
+ * cracking it open along its length.
+ *
+ * Emitting a per-vertex rise above this root fixes both: two coincident
+ * vertices, whichever voxel they came from, compute the same rise and so the
+ * same displacement, and rise 0 at the root never moves at all.
+ */
+function rootOf(input: MeshingInput, id: number, x: number, y: number, z: number): number {
+  let below = 0;
+  while (below < 15 && sample(input.blocks, x, y - below - 1, z) === id) below += 1;
+  return y - below;
+}
+
 function buildCell(input: MeshingInput, face: FaceDirection, d: number, u: number, v: number): MaskCell | null {
   const config = FACE_CONFIGS[face];
   if (!config) return null;
@@ -105,7 +126,17 @@ function buildCell(input: MeshingInput, face: FaceDirection, d: number, u: numbe
     block[2] + config.normal[2],
   ];
   const neighborId = sample(input.blocks, neighbor[0], neighbor[1], neighbor[2]);
-  if (neighborId === id || opaque(input, neighborId)) return null;
+  if (opaque(input, neighborId)) return null;
+  const sways = (input.tables.sway[id] ?? 0) === 1;
+  const bladeRoot = sways ? rootOf(input, id, block[0], block[1], block[2]) : 0;
+  if (neighborId === id) {
+    // Two blades rooted at different heights bend by different amounts at the
+    // same y, so culling the face between them opens a hole the wind drags
+    // across — the ground under it is culled too, and it shows through the
+    // world. Cull only when they are rooted together and so move as one.
+    if (!sways) return null;
+    if (rootOf(input, id, neighbor[0], neighbor[1], neighbor[2]) === bladeRoot) return null;
+  }
 
   const ao: [number, number, number, number] = [
     vertexAo(input, block, config, -1, -1),
@@ -115,15 +146,6 @@ function buildCell(input: MeshingInput, face: FaceDirection, d: number, u: numbe
   ];
   const group = input.tables.group[id] ?? 0;
   const light = sample(input.light, block[0], block[1], block[2]);
-  // Sway grows with height up the blade, so a tuft bends at the tip and stays
-  // rooted at the base. Counting the like voxels below is cheap — a blade is a
-  // handful of voxels tall — and needs no extra channel from the generator.
-  let sway = 0;
-  if ((input.tables.sway[id] ?? 0) === 1) {
-    let below = 0;
-    while (below < 15 && sample(input.blocks, block[0], block[1] - below - 1, block[2]) === id) below += 1;
-    sway = Math.min(15, below * 3 + 2);
-  }
   // Padded neighbourhood coordinates are offset by one from the chunk's own
   // local space, and the shade has to be keyed to the *world* voxel so it does
   // not shift when a chunk boundary moves.
@@ -136,7 +158,7 @@ function buildCell(input: MeshingInput, face: FaceDirection, d: number, u: numbe
   );
   // Colour joins the merge key: two voxels of the same block in different shade
   // cells must not be merged into one quad, or the mottling disappears.
-  return { key: `${id}/${color}/${group}/${light}/${sway}/${ao.join("")}`, group, color, light, sway, ao };
+  return { key: `${id}/${color}/${group}/${light}/${sways ? bladeRoot : "-"}/${ao.join("")}`, group, color, light, sways, bladeRoot, ao };
 }
 
 function sameCell(left: MaskCell | null, right: MaskCell | null): boolean {
@@ -170,7 +192,10 @@ function emitQuad(
     const position = positions[corner];
     if (!position) continue;
     builder.attr0.push(packVertex(position[0], position[1], position[2], face, cell.ao[corner] ?? 0, corner));
-    builder.attr1.push(packMaterialLight(cell.light, cell.sway));
+    // Rise above the blade's root, per vertex. Zero at the root, so the base
+    // stays welded to the ground.
+    const rise = cell.sways ? Math.max(0, Math.min(15, (position[1] ?? 0) - cell.bladeRoot)) : 0;
+    builder.attr1.push(packMaterialLight(cell.light, rise));
     builder.attr2.push(cell.color);
   }
   // Choose the diagonal using AO sums to avoid a bright interpolation seam.
@@ -250,7 +275,8 @@ function uniformFastMesh(input: MeshingInput): MeshingResult | null {
         input.position.cz * CHUNK_SIZE,
       ),
       light: firstLight,
-      sway: 0,
+      sways: false,
+      bladeRoot: 0,
       ao: [0, 0, 0, 0],
     };
     const depth = config.normal[config.axis] > 0 ? CHUNK_SIZE - 1 : 0;
