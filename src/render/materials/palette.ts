@@ -70,7 +70,7 @@ export const BLOCK_COLORS: Readonly<Record<string, VoxelColor>> = Object.freeze(
   plains_grass: color(0x93b84b, 0.22),
   sand: color(0xd8c68d, 0.16),
   gravel: color(0x8e8880, 0.24),
-  water: color(0x2f8496, 0.10),
+  water: color(0x1d6f76, 0.10),
   glass: color(0xcfe3ea, 0.06),
   oak_log: color(0x6d4c2e, 0.20),
   oak_leaves: color(0x4c7c2e, 0.30),

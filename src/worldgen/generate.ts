@@ -178,9 +178,11 @@ export function generate(seed: number, cx: number, cy: number, cz: number): Pale
           if (terrain.edgeCliff || worldY < filledHeight - 3 || terrain.oceanShelf) block = STONE;
           else if (worldY < filledHeight) block = DIRT;
           else if (terrain.biome === "coast") block = SAND;
+          // A river bed is washed gravel and sand, never turf.
+          else if (terrain.river > 0.25) block = SAND;
           else if (rocky) block = STONE;
           else block = terrain.biome === "plains" ? PLAINS_GRASS : GRASS;
-        } else if (worldY <= SEA_LEVEL) {
+        } else if (worldY <= SEA_LEVEL || (terrain.river > 0 && worldY <= terrain.riverSurface)) {
           block = WATER;
         } else if (groundCover && worldY === filledHeight + 1) {
           block = FOREST_GROUND_COVER;
@@ -259,8 +261,10 @@ export function generate(seed: number, cx: number, cy: number, cz: number): Pale
       // Grass planted across its mouth seals the only way into the cave
       // network, which no amount of looking at the surface would reveal.
       if (entranceColumn(x, z)) continue;
-      // Nothing takes root on bare rock.
+      // Nothing takes root on bare rock, in the channel, or under water.
       if (rockColumns[columnIndex] === 1) continue;
+      const aboveSurface = surface + 1 - worldMinY;
+      if (aboveSurface >= 0 && aboveSurface < CHUNK_SIZE && chunk.get(x, aboveSurface, z) === WATER) continue;
       const biome = biomeAt(worldX, worldZ);
       const bladeHeight = groundCoverHeight(normalizedSeed, worldX, worldZ, biome);
       for (let blade = 1; blade <= bladeHeight; blade += 1) {

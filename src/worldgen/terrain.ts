@@ -53,6 +53,21 @@ function metres(value: number): number {
   return value / VOXELS_PER_METRE;
 }
 
+/**
+ * Rivers are the zero-crossing of one broad noise field: a single winding line
+ * across the map rather than a network, which is all the references show and
+ * all the slice needs. The turquoise ribbon is a major colour anchor — without
+ * it a forest reads as a wall of green.
+ */
+const RIVER_WAVELENGTH_METRES = 240;
+/** Half-width of the channel in noise units; the band is |field| < this. */
+const RIVER_BANK = 0.028;
+/** Depth of the cut and the drop from bank to water surface, in metres. */
+const RIVER_DEPTH = voxels(2.4);
+const RIVER_FREEBOARD = voxels(0.5);
+/** No rivers in the coastal blend: they would just drain into the shelf. */
+const RIVER_MIN_ELEVATION = voxels(2.5);
+
 /** Where the shelf meets the shore: one metre under water, as before the rescale. */
 const SHORE_HEIGHT = SEA_LEVEL - voxels(1);
 /** Deepest point of the ocean shelf, at the world's outer edge. */
@@ -116,8 +131,44 @@ export function sampleTerrain(seed: number, x: number, z: number, graph = alphaR
     const coastAmount = smoothstep(OCEAN_SHELF_WIDTH, COAST_BLEND_END, edgeDistance);
     continuousHeight = SHORE_HEIGHT + (inland - SHORE_HEIGHT) * coastAmount;
   }
+  // Rivers cut the height field itself rather than being painted on top, so
+  // every reader — vegetation, the slope classifier, the sun march — sees the
+  // channel without being told about it.
+  let river = 0;
+  let riverSurface = 0;
+  if (!edgeCliff) {
+    // fractalNoise2 applies its own 1/180 frequency, so its input is already in
+    // metres — dividing again put the whole 1 km world inside a fraction of one
+    // period and the field came out constant, with no zero crossing anywhere.
+    const meanderScale = 180 / RIVER_WAVELENGTH_METRES;
+    const meander = fractalNoise2(
+      seed ^ 0x3f1a_77c9,
+      metres(worldX) * meanderScale,
+      metres(worldZ) * meanderScale,
+    );
+    // Both limits fade rather than switch. A hard guard on elevation or on the
+    // coast band makes the whole carve vanish the instant it fails, which is a
+    // cliff the depth of the river and breaks the terrain-continuity invariant
+    // — 26 voxels between adjacent columns, where the limit is 4.
+    const elevationFade = smoothstep(
+      SEA_LEVEL + RIVER_MIN_ELEVATION,
+      SEA_LEVEL + RIVER_MIN_ELEVATION + voxels(8),
+      continuousHeight,
+    );
+    const coastFade = smoothstep(OCEAN_SHELF_WIDTH, COAST_BLEND_END, edgeDistance);
+    river = (1 - smoothstep(0, RIVER_BANK, Math.abs(meander))) * elevationFade * coastFade;
+    if (river > 0) {
+      // Water sits just below the un-cut bank, so its surface follows the
+      // terrain smoothly instead of needing a flow solve.
+      riverSurface = Math.round(continuousHeight) - RIVER_FREEBOARD;
+      continuousHeight -= RIVER_DEPTH * river;
+    }
+  }
+
   return Object.freeze({
     height: Math.max(1, Math.min(WORLD_HEIGHT - 1, Math.round(continuousHeight))),
+    river,
+    riverSurface,
     biome: edgeDistance < COAST_BLEND_END ? "coast" : nearest.biome,
     biomeWeights: weights,
     edgeDistance,

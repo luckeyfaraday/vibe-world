@@ -177,8 +177,24 @@ const plainsSite = graph.regions.find((region) => region.biome === "plains")?.si
 // Spawn on the ground at the middle of the map rather than at a fixed height:
 // terrain now sits around y=512, so any hardcoded altitude is either buried or
 // in the stratosphere.
-const spawnX = Math.round(WORLD_EXTENT * 0.5);
-const spawnZ = Math.round(WORLD_EXTENT * 0.5);
+/**
+ * `?at=x,z` drops the player anywhere in the world.
+ *
+ * Terrain features worth looking at — a river, a rock face — are somewhere
+ * specific, and hunting for them by walking is not a thing a headless capture
+ * can do.
+ */
+function queryPoint(name: string, fallbackX: number, fallbackZ: number): readonly [number, number] {
+  const raw = query.get(name);
+  if (raw === null) return [fallbackX, fallbackZ];
+  const [rawX, rawZ] = raw.split(",");
+  const x = Number(rawX);
+  const z = Number(rawZ);
+  if (!Number.isFinite(x) || !Number.isFinite(z)) return [fallbackX, fallbackZ];
+  return [Math.round(x), Math.round(z)];
+}
+
+const [spawnX, spawnZ] = queryPoint("at", Math.round(WORLD_EXTENT * 0.5), Math.round(WORLD_EXTENT * 0.5));
 // A little clearance above the smooth height field: the surface carries up to
 // SURFACE_EROSION voxels of bumpiness that terrainHeight deliberately excludes,
 // so spawning exactly on it can start the player inside a mound.
@@ -187,15 +203,29 @@ const player = createBody({
   y: terrainHeight(WORLD_SEED, spawnX, spawnZ, graph) + m(0.5),
   z: spawnZ + 0.5,
 });
+// `?h=` lifts the eye, `?look=x,z` aims at a point. Between them a headless
+// capture can frame a feature without a human at the keyboard.
+player.position.y += queryNumber("h", 0);
 const eyeSpawn = eyePosition(player);
 camera.position.set(eyeSpawn.x, eyeSpawn.y, eyeSpawn.z);
+const lookTarget = query.get("look");
+if (lookTarget !== null) {
+  const [lookX, lookZ] = queryPoint("look", spawnX, spawnZ);
+  const groundY = terrainHeight(WORLD_SEED, lookX, lookZ, graph);
+  const direction = new THREE.Vector3(lookX - camera.position.x, groundY - camera.position.y, lookZ - camera.position.z)
+    .normalize();
+  yaw = Math.atan2(-direction.x, -direction.z);
+  pitch = Math.asin(THREE.MathUtils.clamp(direction.y, -1, 1));
+}
 
 /** Fixed physics step, and the most simulated time one frame may catch up. */
 const PHYSICS_STEP = 1 / 120;
 const MAX_PHYSICS_BACKLOG = 0.25;
 let physicsBacklog = 0;
 // Fly mode stays available for inspecting the world and for the capture poses.
-let flying = false;
+// `?fly=1` starts in it, so a raised `?h=` viewpoint is not immediately pulled
+// back to the ground by gravity before the capture lands.
+let flying = query.get("fly") === "1";
 window.addEventListener("keydown", (event) => {
   if (event.code === "KeyF") flying = !flying;
 });

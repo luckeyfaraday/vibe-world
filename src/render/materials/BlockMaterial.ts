@@ -38,11 +38,14 @@ uniform mat4 modelMatrix;
 uniform mat4 projectionMatrix;
 uniform float time;
 uniform float windStrength;
+uniform float waterMode;
 out vec3 vColor;
 out vec4 vLight;
 out float vAo;
 out vec3 vNormal;
 out float vFogDepth;
+out vec3 vWorld;
+out vec3 vView;
 
 void main() {
   vec3 p = vec3(float(attr0 & 63u), float((attr0 >> 6u) & 63u), float((attr0 >> 12u) & 63u));
@@ -83,7 +86,23 @@ void main() {
     p.x += sin(phase) * bend;
     p.z += sin(phase * 0.77 + 1.3) * bend * 0.7;
   }
+  vec3 world = (modelMatrix * vec4(p, 1.0)).xyz;
+  // Water surface. Only the upward faces move, so the sides of the body stay
+  // welded to the bed and no gap can open under the swell.
+  if (waterMode > 0.5 && vNormal.y > 0.5) {
+    // Short, crossed wavelets rather than one long swell. A low-frequency sine
+    // over a wide sheet draws concentric contour arcs across it, which reads as
+    // a topographic map, not water. These are 1-3 m and travel in three
+    // directions so no pattern is legible.
+    float swell = sin(world.x * 0.42 + world.z * 0.13 + time * 2.6) * 0.34
+      + sin(world.z * 0.51 - world.x * 0.19 - time * 2.1) * 0.28
+      + sin((world.x + world.z) * 0.27 + time * 3.3) * 0.18;
+    p.y += swell * 0.5;
+    world = (modelMatrix * vec4(p, 1.0)).xyz;
+  }
+  vWorld = world;
   vec4 viewPosition = modelViewMatrix * vec4(p, 1.0);
+  vView = -viewPosition.xyz;
   vFogDepth = length(viewPosition.xyz);
   gl_Position = projectionMatrix * viewPosition;
 }`;
@@ -104,11 +123,42 @@ in vec4 vLight;
 in float vAo;
 in vec3 vNormal;
 in float vFogDepth;
+in vec3 vWorld;
+in vec3 vView;
+uniform float waterMode;
+uniform float time;
 out vec4 outColor;
 
 void main() {
+  vec3 normal = normalize(vNormal);
+  float alpha = surfaceAlpha;
+
+  // Water gets a real surface rather than a flat tinted quad: a rippled normal,
+  // a sun glint, and a Fresnel term that turns it reflective at grazing angles
+  // and clear when you look straight down into it. That angle dependence is
+  // most of what makes water read as water.
+  vec3 waterTint = vec3(0.0);
+  float specular = 0.0;
+  if (waterMode > 0.5 && normal.y > 0.5) {
+    float rippleX = sin(vWorld.x * 1.3 + vWorld.z * 0.4 + time * 3.1)
+      + 0.6 * sin(vWorld.z * 0.9 - time * 2.4)
+      + 0.35 * sin((vWorld.x - vWorld.z) * 2.1 + time * 4.7);
+    float rippleZ = cos(vWorld.z * 1.2 - vWorld.x * 0.5 + time * 2.7)
+      + 0.6 * cos(vWorld.x * 0.85 + time * 2.0)
+      + 0.35 * cos((vWorld.x + vWorld.z) * 1.9 - time * 4.1);
+    normal = normalize(normal + vec3(rippleX * 0.16, 0.0, rippleZ * 0.16));
+    vec3 view = normalize(vView);
+    float facing = clamp(dot(normal, view), 0.0, 1.0);
+    float fresnel = pow(1.0 - facing, 4.0);
+    alpha = mix(0.5, 0.97, fresnel);
+    // Sun glint, narrow and bright, riding the ripple normal.
+    vec3 halfway = normalize(normalize(sunDirection) + view);
+    specular = pow(max(0.0, dot(normal, halfway)), 140.0) * 2.4;
+    waterTint = fogColor * fresnel * 0.55;
+  }
+
   float sky = vLight.x;
-  float sun = max(0.0, dot(normalize(vNormal), normalize(sunDirection))) * sky;
+  float sun = max(0.0, dot(normal, normalize(sunDirection))) * sky;
   vec3 blockLight = vLight.yzw;
   // Ambient is the sky, so it has to be occluded by the sky channel too. Left
   // unoccluded it puts a hard floor under every surface and a forest canopy
@@ -122,11 +172,11 @@ void main() {
   // most of what gives a flat-coloured voxel world its form, and at eight
   // voxels to the metre there are a great many contacts.
   float ao = mix(1.0, mix(1.0, 0.3, pow(vAo, 0.75)), aoStrength);
-  vec3 litColor = vColor * lighting * ao;
+  vec3 litColor = vColor * lighting * ao + waterTint + vec3(specular) * sunColor * sky;
   float distanceFog = 1.0 - exp(-pow(fogDensity * vFogDepth, 2.0));
   float horizonFog = 1.0 - exp(-pow(horizonFogDensity * max(0.0, vFogDepth - 72.0), 2.0));
   float fogFactor = clamp(1.0 - (1.0 - distanceFog) * (1.0 - horizonFog * 0.38), 0.0, 1.0);
-  outColor = vec4(mix(litColor, fogColor, fogFactor), surfaceAlpha);
+  outColor = vec4(mix(litColor, fogColor, fogFactor), alpha);
 }`;
 
 export class BlockMaterialSet {
@@ -197,6 +247,7 @@ export class BlockMaterialSet {
         // In voxels: a blade tip travels about a quarter of a metre.
         windStrength: { value: 2.0 },
         surfaceAlpha: { value: group === "water" ? 0.72 : group === "transparent" ? 0.55 : 1 },
+        waterMode: { value: group === "water" ? 1 : 0 },
         fogColor: { value: new THREE.Color(0x92b8d8) },
         fogDensity: { value: 0.006 },
         horizonFogDensity: { value: 0.01 },

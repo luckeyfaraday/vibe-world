@@ -82,6 +82,10 @@ export interface BiomeWeight {
 
 export interface TerrainSample {
   readonly height: number;
+  /** 0 outside a river, rising to 1 at the channel's centre line. */
+  readonly river: number;
+  /** Water surface for the channel, in voxels. Only meaningful when river > 0. */
+  readonly riverSurface: number;
   readonly biome: BiomeId;
   readonly biomeWeights: readonly BiomeWeight[];
   readonly edgeDistance: number;
