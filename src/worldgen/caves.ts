@@ -3,7 +3,7 @@ import {
   CAVE_GRID_OFFSET,
   CAVE_GRID_SIZE,
   COAST_BLEND_END,
-  SURFACE_EROSION,
+  SURFACE_EROSION_RANGE,
   WORLD_EXTENT,
   voxels,
 } from "./constants";
@@ -216,11 +216,16 @@ function entranceCenter(seed: number, entrance: EntranceSite, surfaceY: number, 
 }
 
 /**
- * An entrance shaft is carved a little *above* the smooth surface so the
- * eroded surface layer (`SURFACE_EROSION`) cannot cap it back over.
+ * An entrance shaft is carved a little *above* the smooth surface so the eroded
+ * surface layer cannot cap it back over.
+ *
+ * Has to clear the *full* erosion swing, not just the broad octave's amplitude:
+ * a shaft cut two voxels above the smooth height is sealed by any column the
+ * finer octaves pushed three or four voxels up, and a sealed entrance is the only
+ * way into the cave network.
  */
 function entranceTop(surfaceY: number): number {
-  return surfaceY + SURFACE_EROSION;
+  return surfaceY + SURFACE_EROSION_RANGE;
 }
 
 function isEntrance(seed: number, entrances: readonly EntranceSite[], x: number, y: number, z: number, surfaceY: number): boolean {

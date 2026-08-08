@@ -54,32 +54,55 @@ function color(hex: number, jitter: number, columnShade = false, sway = false): 
 }
 
 /**
- * Sampled off the reference stills, not invented: the meadow greens and the
- * turquoise water come from `vibeshot 01-52-42`, the cave browns from
- * `vibeshot 01-55-32`.
+ * Solved against the reference stills rather than eyeballed, because eyeballing
+ * an *albedo* is guessing: what the eye judges is the albedo after the shader
+ * has multiplied it by the hemisphere ambient, the sun and the AO term, and
+ * that product is nowhere near the hex written here.
+ *
+ * ## Why these are so much more olive than they look
+ *
+ * Measured over all seven vibeshots, every green in the references falls in a
+ * narrow band: hue 63-79, saturation 55-66%, value 25-48%. The palette that
+ * preceded this one rendered at hue 90-110 — a true blue-leaning green — and
+ * the whole world read cold and synthetic against them. Two things caused it:
+ * the albedos themselves sat at hue 80-107, and the sky ambient was a strong
+ * blue that dragged the product further round.
+ *
+ * So these were solved backwards from the shader: for each block, search albedo
+ * HSV for the one whose *rendered* colour under its own typical light lands on
+ * the reference band, rejecting anything that clips once the shade jitter is
+ * applied. Canopy is held ~10 value points under meadow grass and ~6 degrees
+ * further round, which is the separation the references show between a crown
+ * and the ground it stands on — solved together, they came out nearly the same
+ * colour and the treeline vanished into the field.
+ *
+ * Anything here that changes has to be re-solved against the lighting in
+ * BlockMaterial.ts, not nudged: the two are one calibration.
  *
  * Ground and rock carry the widest spread because that is where the eye reads
  * the mottling; flowers carry almost none, since they are small accents that
  * should stay one readable colour.
  */
 export const BLOCK_COLORS: Readonly<Record<string, VoxelColor>> = Object.freeze({
-  stone: color(0x8b8b90, 0.22),
-  cobblestone: color(0x82828a, 0.24),
-  dirt: color(0x7c5a3a, 0.26),
-  grass: color(0x7aa63c, 0.24),
-  plains_grass: color(0x93b84b, 0.22),
+  // Warm mid-grey, not the cool 0x8b8b90 it was. Under a blue-tinted ambient a
+  // neutral grey rendered at hue 216 — lavender rock sitting in a green field.
+  stone: color(0x7d7872, 0.22),
+  cobblestone: color(0x75706b, 0.24),
+  dirt: color(0x755e49, 0.26),
+  grass: color(0x5a632c, 0.24),
+  plains_grass: color(0x6a6e32, 0.22),
   sand: color(0xd8c68d, 0.16),
-  gravel: color(0x8e8880, 0.24),
+  gravel: color(0x7a756d, 0.24),
   water: color(0x1d6f76, 0.10),
   glass: color(0xcfe3ea, 0.06),
   oak_log: color(0x6d4c2e, 0.20),
-  oak_leaves: color(0x4c7c2e, 0.30),
+  oak_leaves: color(0x676e36, 0.30),
   birch_log: color(0xc8bfa8, 0.16),
-  birch_leaves: color(0x6f9a3a, 0.30),
+  birch_leaves: color(0x7b8240, 0.30),
   pine_log: color(0x5a3f28, 0.20),
-  pine_leaves: color(0x3c6630, 0.30),
-  forest_ground_cover: color(0x5f8f38, 0.28),
-  grass_blade: color(0x86b241, 0.42, true, true),
+  pine_leaves: color(0x49592e, 0.30),
+  forest_ground_cover: color(0x525e29, 0.28),
+  grass_blade: color(0x5a6129, 0.42, true, true),
   flower_violet: color(0x8a5fc0, 0.08, true, true),
   flower_red: color(0xc0392b, 0.08, true, true),
   flower_orange: color(0xe08a2a, 0.08, true, true),

@@ -47,4 +47,17 @@ export const CAVE_GRID_OFFSET = voxels(48);
  */
 export const SURFACE_EROSION = 2;
 
+/**
+ * How far either side of the smooth field the *written* surface can end up, in
+ * voxels, once every octave of `surfaceErosionAt` has been added and rounded.
+ *
+ * Anything that has to reason about the real surface rather than the smooth one
+ * needs this rather than `SURFACE_EROSION`, which is only the broad octave's
+ * amplitude. Two things depend on it being right: the skylight pass has to mark
+ * far enough down a step's vertical face to light all of it, and a cave entrance
+ * has to be carved far enough above the smooth surface that erosion cannot cap
+ * it back over — and a capped entrance seals the only way into the network.
+ */
+export const SURFACE_EROSION_RANGE = 4;
+
 export { SEA_LEVEL, WORLD_EXTENT };

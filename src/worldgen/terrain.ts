@@ -273,14 +273,36 @@ export function terrainHeight(seed: number, x: number, z: number, graph?: Region
  */
 export function surfaceErosionAt(seed: number, x: number, z: number, sample: TerrainSample): number {
   if (sample.edgeCliff || sample.oceanShelf || sample.height <= SEA_LEVEL) return 0;
-  // Two octaves. One smooth field, however long its wavelength, still quantises
-  // into bands — it just moves the contour lines from the hill's scale to the
-  // noise's. The fine octave breaks them up, which is what "eroded" means here.
+  /*
+   * Three octaves, and the finest one has to reach a whole voxel or it does
+   * nothing at all.
+   *
+   * The output is rounded to a voxel, and that rounding is unforgiving: an
+   * octave whose amplitude is well under 1 can only ever flip a column that was
+   * already sitting near a .5 boundary, so it mottles the surface in patches
+   * without ever breaking a *step*. With a broad octave at a 14-voxel wavelength
+   * and a fine one at 0.55 voxels of amplitude, that is exactly what happened —
+   * every slope came out as a parallel run of dead-regular single-voxel treads,
+   * one per voxel of fall, tens of voxels long. Corduroy.
+   *
+   * Terraces are a contour-following artefact, so what breaks them is variation
+   * at the spacing of the contours themselves: on a moderate slope that is every
+   * two or three columns. Hence the finest octave sits at roughly a 2-voxel
+   * wavelength with enough amplitude to move a column by one, which makes the
+   * tread edges ragged column by column instead of merely displacing them.
+   *
+   * The old note here warned that a short wavelength at full amplitude gives
+   * chaotic rubble rather than a bank, and it is right: at 0.85 voxels adjacent
+   * columns differ by about one, i.e. twelve centimetres of gravelly unevenness.
+   * Taking the fine octave up to SURFACE_EROSION would put half-metre cliffs
+   * every few voxels.
+   */
   const broad = valueNoise2(seed ^ 0x2c1b_3f57, x / 14, z / 14);
-  const fine = valueNoise2(seed ^ 0x51a3_9d27, x / 3.5, z / 3.5);
-  // The fine octave is cosmetic roughness; the crags are structure. When the
-  // two stack against MAX_NATURAL_TERRAIN_STEP it is this one that gives way.
-  return Math.round(broad * SURFACE_EROSION + fine * 0.55);
+  const mid = valueNoise2(seed ^ 0x51a3_9d27, x / 5, z / 5);
+  const fine = valueNoise2(seed ^ 0x6f2c_11b3, x / 1.9, z / 1.9);
+  // The finer octaves are cosmetic roughness; the crags are structure. When they
+  // stack against MAX_NATURAL_TERRAIN_STEP it is these that give way.
+  return Math.round(broad * SURFACE_EROSION + mid * 1.1 + fine * 0.85);
 }
 
 /** The surface as actually built: smooth height plus erosion. */

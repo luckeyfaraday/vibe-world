@@ -43,8 +43,41 @@ const TRUNK_HEIGHT_MIN = voxels(4.5);
 const TRUNK_HEIGHT_SPAN = voxels(4);
 const CANOPY_RADIUS_MIN = voxels(2.6);
 const CANOPY_RADIUS_SPAN = voxels(1.8);
-/** Widest canopy any tree can reach, used to size the neighbourhood search. */
-export const MAX_CANOPY_REACH = CANOPY_RADIUS_MIN + CANOPY_RADIUS_SPAN + TRUNK_RADIUS_MIN + TRUNK_RADIUS_SPAN;
+/**
+ * How far out a crown lobe's *centre* sits, and how big it is, as fractions of
+ * the nominal canopy radius.
+ *
+ * These were 0.45-0.95 and 0.50-0.82, which put the union of the lobes at 1.77
+ * canopy radii — so a tree documented as a 5-9 m crown was really 9-15 m across,
+ * and every consumer that sized a box by `canopyRadiusXZ` cut the overhang off
+ * flat. Pulled in so the union lands near 1.2 radii: still a cluster rather than
+ * a ball, and now close enough to the nominal size that the documented figure is
+ * true.
+ */
+const LOBE_OFFSET_MIN = 0.34;
+const LOBE_OFFSET_SPAN = 0.28;
+const LOBE_RADIUS_MIN = 0.42;
+const LOBE_RADIUS_SPAN = 0.2;
+
+/**
+ * Widest any crown can reach from its trunk axis, used to size neighbourhood
+ * searches. Individual trees carry their own exact `reach`; this is only the
+ * static bound over every tree the generator can produce.
+ *
+ * It has to account for the lobes and for the lean, which together dominate it.
+ * The old value summed the canopy and trunk radii and came to 38 voxels against
+ * a true worst case near 80, so a tree whose crown overhung a chunk by more than
+ * 38 voxels was never even considered when that chunk was generated — crowns
+ * ended at chunk borders in a flat vertical cut.
+ */
+const MAX_CANOPY_RADIUS = CANOPY_RADIUS_MIN + CANOPY_RADIUS_SPAN;
+const MAX_TRUNK_HEIGHT = TRUNK_HEIGHT_MIN + TRUNK_HEIGHT_SPAN;
+/** Horizontal drift of a trunk per voxel of rise. */
+const MAX_LEAN = 0.16;
+export const MAX_CANOPY_REACH = Math.ceil(
+  (LOBE_OFFSET_MIN + LOBE_OFFSET_SPAN + LOBE_RADIUS_MIN + LOBE_RADIUS_SPAN) * MAX_CANOPY_RADIUS
+  + MAX_LEAN * (MAX_TRUNK_HEIGHT + MAX_CANOPY_RADIUS),
+) + 2;
 
 /**
  * Blade height in voxels, so 2-8 is 25-100 cm at eight voxels to the metre.
@@ -74,23 +107,42 @@ const TREE_DENSITY: Partial<Record<BiomeId, number>> = {
 };
 
 /**
- * Fraction of surface columns that carry a grass blade, per biome.
+ * Fraction of columns *inside a grass patch* that carry a blade.
  *
- * Kept well under half deliberately. At 0.72 the blades formed a continuous
- * carpet: every column occupied, neighbours merged by the greedy mesher into
- * flat slabs, and the meadow read as a lumpy green floor rather than as grass.
- * The references show *distinct* blades with ground and shadow visible between
- * them, which needs real gaps.
+ * This is not the coverage of the world: the patch field below gates whole areas
+ * out first, and the two multiply. At 0.55 against the old patch gate the world
+ * ended up with a blade on roughly 15% of its surface columns, which is what made
+ * the meadow read as isolated spikes on bare ground with the dirt showing through
+ * between them. In the references the grass closes over the ground nearly
+ * everywhere and bare earth appears where something put it there — a path, a rock
+ * face, a river bank.
+ *
+ * The earlier note here worried that a continuous carpet would merge into flat
+ * slabs. That was true when blades shared a height and a colour; they no longer
+ * do — `columnShade` gives each column its own green and the height jitter below
+ * keeps neighbours from agreeing, and both are part of the greedy merge key, so a
+ * closed field still meshes as blades.
  */
 const GROUND_COVER_DENSITY: Partial<Record<BiomeId, number>> = {
-  forest: 0.55,
-  "ancient-woods": 0.58,
-  plains: 0.5,
-  swamp: 0.6,
-  marsh: 0.6,
-  highlands: 0.45,
-  tundra: 0.3,
+  forest: 0.8,
+  "ancient-woods": 0.84,
+  plains: 0.75,
+  swamp: 0.85,
+  marsh: 0.85,
+  highlands: 0.65,
+  tundra: 0.42,
 };
+
+/**
+ * Where the grass stops, and how wide the feathered rim of a patch is.
+ *
+ * The gate is what leaves bare ground; the ramp only softens the edge. Ramping
+ * across the whole remaining range, as this did, meant the average column inside
+ * a patch ran at *half* density and nowhere reached full — so there was no such
+ * thing as thick grass anywhere in the world.
+ */
+const GROUND_COVER_PATCH_GATE = 0.25;
+const GROUND_COVER_PATCH_RAMP = 0.25;
 
 export interface TreeInstance {
   readonly x: number;
@@ -101,6 +153,17 @@ export interface TreeInstance {
   readonly canopyRadiusXZ: number;
   readonly canopyRadiusY: number;
   readonly canopyCenterY: number;
+  /**
+   * Exact horizontal reach of this crown from the trunk axis, and its highest
+   * voxel — the union of the central mass, every lobe and the lean.
+   *
+   * Carried on the instance rather than recomputed by each consumer because
+   * every consumer got it wrong the same way: they sized their box by
+   * `canopyRadiusXZ`, which is the *central* mass alone, and sliced the lobes
+   * off flat wherever they overhung it.
+   */
+  readonly reach: number;
+  readonly topY: number;
   /** Horizontal drift of the trunk per voxel of height — the tree's lean. */
   readonly leanX: number;
   readonly leanZ: number;
@@ -175,13 +238,14 @@ export function treeAt(
   for (let index = 0; index < branchCount; index += 1) {
     const angle = hashFloat(seed ^ 0x5f2b_11d7, cellX, 10 + index, cellZ) * Math.PI * 2;
     const fromFraction = 0.5 + hashFloat(seed ^ 0x2ea7_9c31, cellX, 20 + index, cellZ) * 0.38;
-    const reach = canopyRadiusXZ * (0.45 + hashFloat(seed ^ 0x6b19_4d0f, cellX, 30 + index, cellZ) * 0.5);
+    const offset = canopyRadiusXZ
+      * (LOBE_OFFSET_MIN + hashFloat(seed ^ 0x6b19_4d0f, cellX, 30 + index, cellZ) * LOBE_OFFSET_SPAN);
     const fromY = groundY + Math.round(trunkHeight * fromFraction);
     branches.push({
       fromY,
-      toX: x + Math.round(Math.cos(angle) * reach) + Math.round(leanX * (canopyCenterY - fromY)),
+      toX: x + Math.round(Math.cos(angle) * offset) + Math.round(leanX * (canopyCenterY - fromY)),
       toY: fromY + Math.round((canopyCenterY - fromY) * (0.55 + hashFloat(seed ^ 0x11c7_3e85, cellX, 40 + index, cellZ) * 0.7)),
-      toZ: z + Math.round(Math.sin(angle) * reach) + Math.round(leanZ * (canopyCenterY - fromY)),
+      toZ: z + Math.round(Math.sin(angle) * offset) + Math.round(leanZ * (canopyCenterY - fromY)),
       radius: Math.max(1, Math.round(trunkRadius * 0.55)),
     });
   }
@@ -192,10 +256,25 @@ export function treeAt(
     dx: branch.toX - x,
     dy: branch.toY - canopyCenterY,
     dz: branch.toZ - z,
-    radius: Math.round(canopyRadiusXZ * (0.5 + hashFloat(seed ^ 0x48f2_7a6d, cellX, 50 + index, cellZ) * 0.32)),
+    radius: Math.round(canopyRadiusXZ
+      * (LOBE_RADIUS_MIN + hashFloat(seed ^ 0x48f2_7a6d, cellX, 50 + index, cellZ) * LOBE_RADIUS_SPAN)),
   }));
 
+  // The crown's true envelope, measured over what was actually generated rather
+  // than assumed from the nominal radius. `canopyOccupied` drifts the whole
+  // crown sideways by the lean at each height, so the lean over the full rise to
+  // the crown top counts toward the horizontal reach as well.
+  const leanDrift = Math.max(Math.abs(leanX), Math.abs(leanZ)) * (trunkHeight + canopyRadiusY);
+  let reach = canopyRadiusXZ;
+  let topY = canopyCenterY + canopyRadiusY;
+  for (const lobe of lobes) {
+    reach = Math.max(reach, Math.hypot(lobe.dx, lobe.dz) + lobe.radius);
+    topY = Math.max(topY, canopyCenterY + lobe.dy + Math.max(1, Math.round(lobe.radius * 0.8)));
+  }
+
   return {
+    reach: Math.ceil(reach + leanDrift) + 1,
+    topY,
     x,
     z,
     groundY,
@@ -358,15 +437,16 @@ export function stampTrees(request: VegetationRequest, size: number): void {
   const first = (min: number, world: number): number => Math.max(0, Math.ceil((world - min) / step));
   const last = (min: number, world: number): number => Math.min(size - 1, Math.floor((world - min) / step));
   for (const tree of trees) {
-    const top = tree.canopyCenterY + tree.canopyRadiusY;
-    if (top < minY || tree.groundY > maxY) continue;
-    const reach = Math.max(tree.canopyRadiusXZ, tree.trunkRadius);
+    if (tree.topY < minY || tree.groundY > maxY) continue;
+    // The crown's own reach, which includes its lobes and its lean. Sizing this
+    // box by `canopyRadiusXZ` cut every overhanging lobe off in a flat plane.
+    const reach = Math.max(tree.reach, tree.trunkRadius);
     const firstX = first(minX, tree.x - reach);
     const lastX = last(minX, tree.x + reach);
     const firstZ = first(minZ, tree.z - reach);
     const lastZ = last(minZ, tree.z + reach);
     const firstY = first(minY, tree.groundY);
-    const lastY = last(minY, top);
+    const lastY = last(minY, tree.topY);
     const trunkTop = tree.groundY + tree.trunkHeight;
     for (let iy = firstY; iy <= lastY; iy += 1) {
       const y = minY + iy * step;
@@ -405,15 +485,22 @@ export function groundCoverHeight(seed: number, x: number, z: number, biome: Bio
    * patch does the per-column draw apply.
    */
   const patch = hashFloat(seed ^ 0x0d3a_55c1, x >> 4, 0, z >> 4);
-  if (patch < 0.45) return 0;
-  const patchStrength = (patch - 0.45) / 0.55;
+  if (patch < GROUND_COVER_PATCH_GATE) return 0;
+  const patchStrength = Math.min(1, (patch - GROUND_COVER_PATCH_GATE) / GROUND_COVER_PATCH_RAMP);
   if (hashFloat(seed ^ 0x5bd1_e995, x, 0, z) >= density * patchStrength) return 0;
   // Per-column jitter dominates the patch clump: neighbouring blades of equal
   // height merge into one quad and the field flattens into slabs. Varying
   // height per column is what keeps them reading as separate blades.
+  //
+  // Weighted toward the short end rather than spread evenly. A uniform draw over
+  // 2-8 voxels puts the average blade at 60 cm, which is thigh-high on the player
+  // and closes the ground off; the references are a short field with taller tufts
+  // gathered in it, so most of the draw wants to sit low and the tall end wants to
+  // stay occasional.
   const clump = hashFloat(seed ^ 0x27d4_eb2f, x >> 3, 0, z >> 3);
   const jitter = hashFloat(seed ^ 0x1656_67b1, x, 1, z);
-  return BLADE_HEIGHT_MIN + Math.floor((clump * 0.3 + jitter * 0.7) * BLADE_HEIGHT_SPAN);
+  const draw = (clump * 0.3 + jitter * 0.7) ** 1.7;
+  return BLADE_HEIGHT_MIN + Math.floor(draw * BLADE_HEIGHT_SPAN);
 }
 
 const FLOWER_BLOCKS = [
@@ -422,12 +509,32 @@ const FLOWER_BLOCKS = [
   WORLDGEN_BLOCK_ID.flowerOrange,
 ] as const;
 
+/**
+ * Voxels of bloom at the tip of a flowering blade, or 0 if it is too short to
+ * carry one and still show a stem.
+ *
+ * One voxel is 12.5 cm, which is smaller than a pixel at any distance you would
+ * actually see a meadow from — a single-voxel flower read as a stuck pixel, and
+ * a scatter of them read as sensor noise rather than as flowers. The references
+ * show blooms as small clusters on a visible stem, so the head takes the top two
+ * or three voxels of the blade and leaves the rest green.
+ */
+export function flowerHeadHeight(seed: number, x: number, z: number, bladeHeight: number): number {
+  if (bladeHeight <= 1) return 0;
+  const head = 2 + (hash32(seed ^ 0x1f83_d9ab, x, 4, z) % 2);
+  return Math.min(head, bladeHeight - 1);
+}
+
 /** Sparse accents, per docs/ART-DIRECTION.md §2 — used sparingly, never fields. */
 export function flowerAt(seed: number, x: number, z: number, biome: BiomeId): number | null {
   if ((GROUND_COVER_DENSITY[biome] ?? 0) <= 0) return null;
   const patch = hashFloat(seed ^ 0x77b5_2d31, x >> 6, 0, z >> 6);
   if (patch < 0.72) return null;
-  if (hashFloat(seed ^ 0x3f4a_9c17, x, 2, z) >= 0.09) return null;
+  // Thinned from 0.09 to hold the *screen area* of flowers steady now that a
+  // bloom is two or three voxels rather than one and the grass it grows in is
+  // three times denser. Both changes multiply how much of a meadow is flower, and
+  // together they took it from a scatter of accents to a wildflower field.
+  if (hashFloat(seed ^ 0x3f4a_9c17, x, 2, z) >= 0.045) return null;
   return FLOWER_BLOCKS[hash32(seed ^ 0x62a1_0e5f, x, 3, z) % FLOWER_BLOCKS.length] ?? null;
 }
 

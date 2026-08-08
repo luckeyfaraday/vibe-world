@@ -178,13 +178,37 @@ void main() {
    */
   float upness = normal.y * 0.5 + 0.5;
   vec3 hemisphere = mix(groundColor, ambientColor, upness * upness);
-  vec3 lighting = hemisphere * (0.42 + 0.58 * sky) + sunColor * (sun * 0.72) + blockLight;
-  // The classic three-neighbour voxel AO curve deliberately keeps the deepest
-  // corner dark enough to read beneath foliage and at concave masonry joins.
-  // Deeper and wider than a pure three-neighbour curve. Contact shading is
-  // most of what gives a flat-coloured voxel world its form, and at eight
-  // voxels to the metre there are a great many contacts.
-  float ao = mix(1.0, mix(1.0, 0.3, pow(vAo, 0.75)), aoStrength);
+  /*
+   * The floor under the sky term, and the floor under AO, are what keep shade
+   * *coloured* rather than black.
+   *
+   * These two multiply, and at 0.42/0.3 they multiplied to 0.126: a canopy-side
+   * leaf came out at 9% value where the references hold their deepest foliage
+   * at 18-25%, still plainly green. Measured over the vibeshots, foliage value
+   * spans roughly p5 11% to p95 50-62% — a range of about 5x, not the 20x that
+   * stacking a hard sky occlusion on a hard AO gives you.
+   *
+   * The sun and full-sky case is deliberately untouched: 0.52 + 0.48 still sums
+   * to 1.0 at sky = 1, so nothing that was correctly exposed moves. Only the
+   * shadowed end lifts.
+   */
+  /*
+   * The sun's weight sets the *range* of the image, and only the lit end of it.
+   *
+   * Once the shade floor above was right, the deepest foliage measured 11-15%
+   * value against the references' 10-13% — correct — while the brightest measured
+   * 35-46% against their 49-62%. That is not a global exposure problem, which
+   * would have moved both: it is too little sun. Raising the ambient to chase it
+   * lifts the floor along with the ceiling and flattens the image; raising the sun
+   * opens the two apart, which is also what makes the light read as coming from
+   * somewhere.
+   */
+  vec3 lighting = hemisphere * (0.52 + 0.48 * sky) + sunColor * (sun * 0.85) + blockLight;
+  // Contact shading is most of what gives a flat-coloured voxel world its form,
+  // and at eight voxels to the metre there are a great many contacts — so this
+  // stays deeper and wider than a pure three-neighbour curve, just no longer
+  // deep enough to take the hue out with the light.
+  float ao = mix(1.0, mix(1.0, 0.50, pow(vAo, 0.75)), aoStrength);
   vec3 litColor = vColor * lighting * ao + waterTint + vec3(specular) * sunColor * sky;
   float distanceFog = 1.0 - exp(-pow(fogDensity * vFogDepth, 2.0));
   float horizonFog = 1.0 - exp(-pow(horizonFogDensity * max(0.0, vFogDepth - 72.0), 2.0));
@@ -255,8 +279,11 @@ export class BlockMaterialSet {
       uniforms: {
         sunDirection: { value: new THREE.Vector3(0.4, 0.8, 0.2) },
         sunColor: { value: new THREE.Color(0xffffff) },
-        ambientColor: { value: new THREE.Color(0.3, 0.34, 0.42) },
-        groundColor: { value: new THREE.Color(0.17, 0.15, 0.12) },
+        // The calibrated pair, matching main.ts. The palette in palette.ts was
+        // solved against exactly these, so a page that forgets to call setSun
+        // still renders the colours the palette was authored for.
+        ambientColor: { value: new THREE.Color(0xd2d6d1) },
+        groundColor: { value: new THREE.Color(0x838c6d) },
         aoStrength: { value: 1 },
         time: { value: 0 },
         // In voxels: a blade tip travels about a quarter of a metre.
@@ -264,8 +291,8 @@ export class BlockMaterialSet {
         surfaceAlpha: { value: group === "water" ? 0.72 : group === "transparent" ? 0.55 : 1 },
         waterMode: { value: group === "water" ? 1 : 0 },
         fogColor: { value: new THREE.Color(0x92b8d8) },
-        fogDensity: { value: 0.006 },
-        horizonFogDensity: { value: 0.01 },
+        fogDensity: { value: 0.003 },
+        horizonFogDensity: { value: 0.00525 },
       },
       transparent: blended,
       depthWrite: !blended,

@@ -49,10 +49,36 @@ const STREAM_VERTICAL_RADIUS = queryNumber("verticalRadius", 6);
 
 /**
  * Fog has to close before the streaming radius does, or the world visibly ends
- * at a hard edge. Tuned so exp2 fog is ~95% opaque at the radius.
+ * at a hard edge — but the job it is actually doing is aerial perspective, and
+ * that is a *mid-range* effect.
+ *
+ * An exp2 curve is deliberately flat near the viewer, so at 0.0022 the fog did
+ * essentially nothing until the streaming edge: 15% at twenty metres, and hills
+ * met the sky at full contrast and full saturation. The references lose contrast
+ * steadily with distance, which is what separates their near grass from their
+ * far treeline.
+ *
+ * Solved against the combined near/horizon blend in BlockMaterial rather than
+ * picked: this gives ~2% at 8 m, 18% at 20 m, 43% at 32 m and 71% at the radius,
+ * so the world fades out well before it runs out.
+ *
+ * 0.0030 was tried first and overshot. Fog is a *blend toward the sky*, so every
+ * point of it is a point of chroma off the terrain, and at 0.0030 the mid-ground
+ * lost enough saturation to drag a whole meadow from 48% down to 35% against the
+ * references' 60%. The references do lose contrast with distance, but toward a
+ * dark, still-green haze rather than a pale blue veil.
  */
-const FOG_DENSITY = 0.0022;
-const SKY_COLOR = new THREE.Color(0xa6c4dd);
+const FOG_DENSITY = 0.0024;
+/**
+ * Horizon sky, and therefore the colour distance fades into.
+ *
+ * Deliberately a washed-out blue-grey rather than the 0xa6c4dd it was: this is
+ * the colour every distant surface is being mixed toward, so its saturation is
+ * spent directly out of theirs. Pulling 12 points of saturation out of the haze
+ * costs the sky very little — it still reads as sky, against a zenith that is
+ * still properly blue — and hands all of it back to the land.
+ */
+const SKY_COLOR = new THREE.Color(0xb2c2c8);
 
 const boot = document.querySelector<HTMLElement>("#boot");
 let bootFailure: string | null = null;
@@ -121,12 +147,30 @@ const materials = new BlockMaterialSet();
 // most of the illumination, the sun adds warmth and direction rather than a
 // hard key, and nothing is blown out. A strong sun against a weak ambient gives
 // the plastic look — flat bright tops, dead sides, no middle.
+//
+// The ambient is near-neutral rather than sky-blue on purpose. A blue ambient is
+// the physically honest choice and it was wrong here: it multiplies every
+// albedo, so it rotated the whole world's hue toward cyan and pushed bare stone
+// to a rendered hue of 216 — lavender rock. In the references, shade is the same
+// hue as sun, several stops down: their shaded grass measures hue 66 against
+// their sunlit grass at 65. Form still comes from the hemisphere, which is a
+// *value* gradient from zenith to bounce, not a colour one.
 materials.setSun(
   new THREE.Vector3(SUN_DIRECTION.x, SUN_DIRECTION.y, SUN_DIRECTION.z).normalize(),
   new THREE.Color(0xffeeda),
-  // Sky overhead, warm earth bounce underneath.
-  new THREE.Color(0xb2c8dc),
-  new THREE.Color(0x4a4034),
+  // Sky overhead, bounced ground light underneath. The bounce carries most of
+  // the light on vertical faces, so it is far brighter than it looks it should
+  // be: at 0x4a4034 a shaded side face landed at 9% value against the
+  // references' 18-25%.
+  //
+  // And it is olive, not grey. A *neutral* bounce bright enough to lift the
+  // shade adds the same amount to all three channels, which desaturates
+  // everything it lifts — brightening the shadows cost 6 points of saturation
+  // and the world went chalky. Light bouncing off a forest floor is green, so
+  // tinting the bounce toward the foliage lifts the green channel hardest and
+  // buys the value back without spending the chroma.
+  new THREE.Color(0xd2d6d1),
+  new THREE.Color(0x838c6d),
 );
 // The second density is the denser blend the cutout groups use; keep the ratio
 // the art direction was tuned at rather than restating both numbers.

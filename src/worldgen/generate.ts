@@ -1,17 +1,18 @@
 import { CHUNK_SIZE, COLUMN_HEIGHT, SEA_LEVEL, SUN_DIRECTION, WORLD_EXTENT } from "../sim/world/constants";
 import { blockIndex, PaletteSubChunk } from "../sim/world/palette";
 import { CAVE_PASS_CODE, createCaveSampler } from "./caves";
-import { SURFACE_EROSION } from "./constants";
+import { SURFACE_EROSION_RANGE } from "./constants";
 import { WORLDGEN_BLOCK_ID } from "./blocks";
 import { alphaRegionGraph } from "./regions";
 import { hash32, hashFloat, valueNoise2 } from "./random";
 import { placedStructures, stampStructures } from "./structures";
-import { erodedSurfaceHeight, sampleTerrain, surfaceErosionAt } from "./terrain";
+import { sampleTerrain, surfaceErosionAt } from "./terrain";
 import type { BiomeId } from "./types";
 import {
   boulderOccupies,
   bouldersNear,
   flowerAt,
+  flowerHeadHeight,
   groundCoverHeight,
   MAX_BOULDER_REACH,
   MAX_GROUND_COVER_HEIGHT,
@@ -112,23 +113,42 @@ export function generate(seed: number, cx: number, cy: number, cz: number): Pale
   const bandW = CHUNK_SIZE + BAND_MARGIN + Math.ceil(SHADOW_MARCH * SUN_STEP_X) + 2;
   const bandD = CHUNK_SIZE + BAND_MARGIN + Math.ceil(SHADOW_MARCH * SUN_STEP_Z) + 2;
   const band = new Int16Array(bandW * bandD);
+  /**
+   * The same band without the erosion, for the slope classifier alone.
+   *
+   * Both come out of one `sampleTerrain` call per column, so the second band is
+   * free — and the two readers genuinely want different surfaces. The sun march
+   * must shade the ground as built, or a bank throws no shadow. The classifier
+   * must not: it is asking how steep the *terrain* is, and erosion is roughness,
+   * not gradient. Measured on the eroded band, a few voxels of surface noise are
+   * indistinguishable from a real slope, so bare rock breaks out in speckles
+   * across level ground.
+   */
+  const smoothBand = new Int16Array(bandW * bandD);
   for (let bz = 0; bz < bandD; bz += 1) {
     for (let bx = 0; bx < bandW; bx += 1) {
       const sampleX = worldMinX - BAND_MARGIN + bx;
       const sampleZ = worldMinZ - BAND_MARGIN + bz;
-      band[bx + bz * bandW] = sampleX >= 0 && sampleX < WORLD_EXTENT && sampleZ >= 0 && sampleZ < WORLD_EXTENT
-        ? erodedSurfaceHeight(normalizedSeed, sampleX, sampleZ, graph)
-        : -1;
+      const index = bx + bz * bandW;
+      if (sampleX < 0 || sampleX >= WORLD_EXTENT || sampleZ < 0 || sampleZ >= WORLD_EXTENT) {
+        band[index] = -1;
+        smoothBand[index] = -1;
+        continue;
+      }
+      const sample = sampleTerrain(normalizedSeed, sampleX, sampleZ, graph);
+      smoothBand[index] = sample.height;
+      band[index] = sample.height + surfaceErosionAt(normalizedSeed, sampleX, sampleZ, sample);
     }
   }
   /** Height at a chunk-local position, or undefined outside the world. */
-  const bandHeight = (localX: number, localZ: number): number | undefined => {
+  const sampleBand = (source: Int16Array, localX: number, localZ: number): number | undefined => {
     const ix = Math.round(localX) + BAND_MARGIN;
     const iz = Math.round(localZ) + BAND_MARGIN;
     if (ix < 0 || ix >= bandW || iz < 0 || iz >= bandD) return undefined;
-    const value = band[ix + iz * bandW] ?? -1;
+    const value = source[ix + iz * bandW] ?? -1;
     return value < 0 ? undefined : value;
   };
+  const bandHeight = (localX: number, localZ: number): number | undefined => sampleBand(band, localX, localZ);
 
   /**
    * Steepness of a column, in voxels of rise per voxel travelled.
@@ -139,14 +159,14 @@ export function generate(seed: number, cx: number, cy: number, cz: number): Pale
    * regardless of angle reads as a golf course.
    */
   const slopeAt = (localX: number, localZ: number): number => {
-    const here = bandHeight(localX, localZ);
+    const here = sampleBand(smoothBand, localX, localZ);
     if (here === undefined) return 0;
     let steepest = 0;
-    // Measured over three voxels, not one. Adjacent columns on a natural hill
-    // differ by nought or one whatever the slope, because the erosion noise
-    // swamps the gradient; a one-voxel baseline can only ever report roughness.
+    // Over three voxels rather than one: the height field is quantised to whole
+    // voxels, so a single-column baseline reads 0 or 1 on any slope short of 45
+    // degrees and cannot tell them apart.
     for (const [dx, dz] of [[3, 0], [-3, 0], [0, 3], [0, -3]] as const) {
-      const neighbour = bandHeight(localX + dx, localZ + dz);
+      const neighbour = sampleBand(smoothBand, localX + dx, localZ + dz);
       if (neighbour === undefined) continue;
       steepest = Math.max(steepest, Math.abs(here - neighbour));
     }
@@ -297,8 +317,16 @@ export function generate(seed: number, cx: number, cy: number, cz: number): Pale
       }
       const flower = flowerAt(normalizedSeed, worldX, worldZ, biome);
       if (flower !== null) {
-        const y = surface + Math.max(1, bladeHeight) - worldMinY;
-        if (y >= 0 && y < CHUNK_SIZE && chunk.get(x, y, z) !== AIR) chunk.set(x, y, z, flower);
+        // Recolour the top of the blade rather than adding a voxel above it, so a
+        // bloom cannot float over a blade the loop above cut short against
+        // something solid.
+        const head = flowerHeadHeight(normalizedSeed, worldX, worldZ, bladeHeight);
+        for (let offset = 0; offset < head; offset += 1) {
+          const y = surface + bladeHeight - offset - worldMinY;
+          if (y < 0 || y >= CHUNK_SIZE) continue;
+          if (chunk.get(x, y, z) !== WORLDGEN_BLOCK_ID.grassBlade) break;
+          chunk.set(x, y, z, flower);
+        }
       }
     }
   }
@@ -348,7 +376,9 @@ export function generate(seed: number, cx: number, cy: number, cz: number): Pale
         const shadowZ = tree.z - SUN_DIRECTION.z * drop;
         // The penumbra widens with the drop: a crown ten metres up throws a
         // much softer edge than one at head height.
-        const reach = tree.canopyRadiusXZ + drop * 0.18;
+        // The crown's real width, lobes included — `canopyRadiusXZ` is only its
+        // central mass, so shading by it left the lobes casting nothing.
+        const reach = tree.reach + drop * 0.18;
         const distance = Math.hypot(worldX - shadowX, worldZ - shadowZ);
         if (distance > reach) continue;
         cover += 1 - (distance / reach) ** 2;
@@ -436,12 +466,12 @@ export function generate(seed: number, cx: number, cy: number, cz: number): Pale
         const surface = litSurfaces[columnIndex] ?? 0;
         const sky = (columnSkylight[columnIndex] ?? 15) << 12;
         // Down to the depth erosion can expose, not just the top face. Adjacent
-        // columns differ by up to 2 * SURFACE_EROSION, so a step's vertical face
-        // is made of voxels that far below its own column's surface; lighting
+        // columns differ by up to 2 * SURFACE_EROSION_RANGE, so a step's vertical
+        // face is made of voxels that far below its own column's surface; lighting
         // only the top leaves every step side on ambient alone, which reads as a
         // black box punched into the ground. Voxels this marks that turn out to
         // be buried are invisible anyway.
-        if (worldMinY + y >= surface - (2 * SURFACE_EROSION + 1) && chunk.get(x, y, z) !== AIR) {
+        if (worldMinY + y >= surface - (2 * SURFACE_EROSION_RANGE + 1) && chunk.get(x, y, z) !== AIR) {
           // The canopy itself keeps full sun; only what it covers is shaded.
           const lit = worldMinY + y > surface + MAX_GROUND_COVER_HEIGHT ? 0xf000 : sky;
           chunk.setLight(x, y, z, lit);
