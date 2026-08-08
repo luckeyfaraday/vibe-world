@@ -41,8 +41,8 @@ const TRUNK_RADIUS_MIN = 2;
 const TRUNK_RADIUS_SPAN = 1;
 const TRUNK_HEIGHT_MIN = voxels(4.5);
 const TRUNK_HEIGHT_SPAN = voxels(4);
-const CANOPY_RADIUS_MIN = voxels(2.6);
-const CANOPY_RADIUS_SPAN = voxels(1.8);
+const CANOPY_RADIUS_MIN = voxels(2.9);
+const CANOPY_RADIUS_SPAN = voxels(2.0);
 /**
  * How far out a crown lobe's *centre* sits, and how big it is, as fractions of
  * the nominal canopy radius.
@@ -89,7 +89,7 @@ export const MAX_CANOPY_REACH = Math.ceil(
  * ground and its shadows visible between the blades.
  */
 const BLADE_HEIGHT_MIN = 2;
-const BLADE_HEIGHT_SPAN = 6;
+const BLADE_HEIGHT_SPAN = 4;
 export const MAX_GROUND_COVER_HEIGHT = BLADE_HEIGHT_MIN + BLADE_HEIGHT_SPAN;
 
 /** Vertical headroom above the smooth surface that vegetation can occupy. */
@@ -97,12 +97,12 @@ export const MAX_VEGETATION_HEIGHT = TRUNK_HEIGHT_MIN + TRUNK_HEIGHT_SPAN
   + 2 * (CANOPY_RADIUS_MIN + CANOPY_RADIUS_SPAN);
 
 const TREE_DENSITY: Partial<Record<BiomeId, number>> = {
-  forest: 0.6,
-  "ancient-woods": 0.68,
-  plains: 0.04,
-  swamp: 0.3,
-  marsh: 0.2,
-  highlands: 0.15,
+  forest: 0.62,
+  "ancient-woods": 0.72,
+  plains: 0.05,
+  swamp: 0.34,
+  marsh: 0.22,
+  highlands: 0.16,
   tundra: 0.12,
 };
 
@@ -124,13 +124,13 @@ const TREE_DENSITY: Partial<Record<BiomeId, number>> = {
  * closed field still meshes as blades.
  */
 const GROUND_COVER_DENSITY: Partial<Record<BiomeId, number>> = {
-  forest: 0.8,
-  "ancient-woods": 0.84,
-  plains: 0.75,
-  swamp: 0.85,
-  marsh: 0.85,
-  highlands: 0.65,
-  tundra: 0.42,
+  forest: 0.62,
+  "ancient-woods": 0.66,
+  plains: 0.38,
+  swamp: 0.7,
+  marsh: 0.7,
+  highlands: 0.46,
+  tundra: 0.34,
 };
 
 /**
@@ -399,8 +399,11 @@ function canopyOccupied(tree: TreeInstance, x: number, y: number, z: number): bo
   // Holes right through the crown. The references show sky and backlight
   // between the leaf clumps; a solid mass reads as moulded plastic and also
   // costs nothing to render, since greedy meshing drops every interior face.
+  // Kept modest, though: too many holes and a crown reads as a loose swarm of
+  // leaves rather than a full canopy, which is the opposite of the references'
+  // heavy rounded crowns.
   const gap = hashFloat(tree.salt ^ 0x2be7_11ca, x >> 2, y >> 2, z >> 2);
-  if (gap < 0.14) return false;
+  if (gap < 0.09) return false;
 
   // Fine speckle only near the rim, so the outer surface stays broken up.
   if (distorted < 0.55) return true;
@@ -499,7 +502,7 @@ export function groundCoverHeight(seed: number, x: number, z: number, biome: Bio
   // stay occasional.
   const clump = hashFloat(seed ^ 0x27d4_eb2f, x >> 3, 0, z >> 3);
   const jitter = hashFloat(seed ^ 0x1656_67b1, x, 1, z);
-  const draw = (clump * 0.3 + jitter * 0.7) ** 1.7;
+  const draw = (clump * 0.3 + jitter * 0.7) ** 2.1;
   return BLADE_HEIGHT_MIN + Math.floor(draw * BLADE_HEIGHT_SPAN);
 }
 
@@ -529,12 +532,12 @@ export function flowerHeadHeight(seed: number, x: number, z: number, bladeHeight
 export function flowerAt(seed: number, x: number, z: number, biome: BiomeId): number | null {
   if ((GROUND_COVER_DENSITY[biome] ?? 0) <= 0) return null;
   const patch = hashFloat(seed ^ 0x77b5_2d31, x >> 6, 0, z >> 6);
-  if (patch < 0.72) return null;
+  if (patch < 0.82) return null;
   // Thinned from 0.09 to hold the *screen area* of flowers steady now that a
   // bloom is two or three voxels rather than one and the grass it grows in is
   // three times denser. Both changes multiply how much of a meadow is flower, and
   // together they took it from a scatter of accents to a wildflower field.
-  if (hashFloat(seed ^ 0x3f4a_9c17, x, 2, z) >= 0.045) return null;
+  if (hashFloat(seed ^ 0x3f4a_9c17, x, 2, z) >= 0.025) return null;
   return FLOWER_BLOCKS[hash32(seed ^ 0x62a1_0e5f, x, 3, z) % FLOWER_BLOCKS.length] ?? null;
 }
 
@@ -616,4 +619,107 @@ export function boulderOccupies(boulder: BoulderInstance, x: number, y: number, 
   // Chipped rather than spherical; a smooth ellipsoid of stone reads as an egg.
   const lump = hashFloat(boulder.salt, x >> 1, y >> 1, z >> 1);
   return lump > (envelope - 0.5) / 0.65;
+}
+
+/**
+ * Low shrubs — the defining ground texture of the references.
+ *
+ * The reference meadows are not a field of grass spikes; they are a carpet of
+ * small rounded bushes, each a squashed clump two to four voxels across, packed
+ * close enough to close over the ground into a lumpy green blanket with grass
+ * showing between and taller tufts standing out of it. Grass blades alone read
+ * as a spiky lawn; the bushes are what make it read as *overgrown*.
+ *
+ * Sampled per cell exactly like boulders, so they cost no resident memory and
+ * every sub-chunk that a clump overhangs agrees on it. They are stamped in the
+ * existing `oak_leaves` block, which keeps them a shade under the sunlit grass —
+ * the same crown-to-ground separation the references show.
+ */
+const BUSH_CELL = voxels(2.2);
+const BUSH_RADIUS_MIN = voxels(0.32);
+const BUSH_RADIUS_SPAN = voxels(0.5);
+
+export const MAX_BUSH_REACH = Math.ceil(BUSH_RADIUS_MIN + BUSH_RADIUS_SPAN) + 1;
+
+/** Fraction of cells inside a vegetated biome that carry a bush. */
+const BUSH_DENSITY: Partial<Record<BiomeId, number>> = {
+  forest: 0.74,
+  "ancient-woods": 0.8,
+  plains: 0.72,
+  swamp: 0.7,
+  marsh: 0.62,
+  highlands: 0.46,
+  tundra: 0.16,
+};
+
+export interface BushInstance {
+  readonly x: number;
+  readonly z: number;
+  readonly groundY: number;
+  readonly radiusXZ: number;
+  readonly radiusY: number;
+  readonly salt: number;
+}
+
+function bushCell(value: number): number {
+  return Math.floor(value / BUSH_CELL);
+}
+
+/** Bushes whose mass can reach the given world box. */
+export function bushesNear(
+  seed: number,
+  graph: RegionGraph,
+  minX: number,
+  maxX: number,
+  minZ: number,
+  maxZ: number,
+  biomeAt: (x: number, z: number) => BiomeId,
+): readonly BushInstance[] {
+  const bushes: BushInstance[] = [];
+  const firstCellX = bushCell(minX - MAX_BUSH_REACH);
+  const lastCellX = bushCell(maxX + MAX_BUSH_REACH);
+  const firstCellZ = bushCell(minZ - MAX_BUSH_REACH);
+  const lastCellZ = bushCell(maxZ + MAX_BUSH_REACH);
+  for (let cellZ = firstCellZ; cellZ <= lastCellZ; cellZ += 1) {
+    for (let cellX = firstCellX; cellX <= lastCellX; cellX += 1) {
+      const jitter = BUSH_CELL * 0.42;
+      const x = Math.round(cellX * BUSH_CELL + BUSH_CELL / 2
+        + hashSigned(seed ^ 0x2c9a_71e3, cellX, 11, cellZ) * jitter);
+      const z = Math.round(cellZ * BUSH_CELL + BUSH_CELL / 2
+        + hashSigned(seed ^ 0x51df_3a27, cellX, 12, cellZ) * jitter);
+      const density = BUSH_DENSITY[biomeAt(x, z)] ?? 0;
+      if (density <= 0) continue;
+      if (hashFloat(seed ^ 0x6b7f_0d19, cellX, 13, cellZ) >= density) continue;
+      const groundY = erodedSurfaceHeight(seed, x, z, graph);
+      if (groundY <= SEA_LEVEL + voxels(0.5) || groundY >= WORLD_HEIGHT - MAX_VEGETATION_HEIGHT - 2) continue;
+      const radiusXZ = BUSH_RADIUS_MIN
+        + Math.round(hashFloat(seed ^ 0x1a4e_7fd5, cellX, 14, cellZ) * BUSH_RADIUS_SPAN);
+      bushes.push({
+        x,
+        z,
+        groundY,
+        radiusXZ,
+        // Domed: wider than tall, and rooted a voxel into the ground so it sits
+        // in the turf rather than balancing on it.
+        radiusY: Math.max(2, Math.round(radiusXZ * 0.82)),
+        salt: hash32(seed ^ 0x7fe2_4c8b, cellX, 0, cellZ),
+      });
+    }
+  }
+  return bushes;
+}
+
+/** True when the bush's lumpy dome covers a voxel. */
+export function bushOccupies(bush: BushInstance, x: number, y: number, z: number): boolean {
+  // Rooted one voxel below the surface so the dome meets the ground cleanly.
+  const dx = (x - bush.x) / bush.radiusXZ;
+  const dy = (y - (bush.groundY - 1)) / bush.radiusY;
+  const dz = (z - bush.z) / bush.radiusXZ;
+  if (dy < 0) return dx * dx + dz * dz <= 1; // fill the base flush to the ground
+  const envelope = dx * dx + dy * dy + dz * dz;
+  if (envelope > 1.2) return false;
+  if (envelope < 0.45) return true;
+  // Leafy rather than smooth: a clean ellipsoid reads as a moulded blob.
+  const lump = hashFloat(bush.salt, x, y, z);
+  return lump > (envelope - 0.45) / 0.85;
 }
