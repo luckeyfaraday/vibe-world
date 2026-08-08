@@ -112,22 +112,61 @@ export function distanceFromWorldEdge(x: number, z: number): number {
  * for rock. Bluffs need short-wavelength *creases*, which is exactly what
  * folding the noise about zero produces.
  */
+/**
+ * Ridge amplitudes and wavelengths, in metres.
+ *
+ * **Slope is amplitude over wavelength**, and that ratio is the only thing that
+ * decides whether a world has cliffs. At 12.6 m of ridge spread over 46 m,
+ * measurement said 85% of the map lay under 27 degrees and only 1% passed 45:
+ * rolling downland with no face anywhere you could not stroll up, whatever the
+ * total relief was. Making the map taller did nothing, twice.
+ *
+ * The steep octave is therefore about as tall as it is wide. The ceiling is
+ * MAX_NATURAL_TERRAIN_STEP — four voxels between adjacent columns, so that
+ * every natural slope stays inside the player's own step height — and this
+ * lands near half of it.
+ */
+const RIDGE_BROAD_WAVELENGTH = 76;
+const RIDGE_BROAD_AMPLITUDE = 15;
+const RIDGE_STEEP_WAVELENGTH = 13;
+const RIDGE_STEEP_AMPLITUDE = 10;
+
+/** Broad landform shape, 0 to 1, for deciding where high ground sits. */
 function ridgedNoise(seed: number, x: number, z: number): number {
-  return 1 - Math.abs(valueNoise2(seed, metres(x) / 46, metres(z) / 46));
+  return 1 - Math.abs(valueNoise2(
+    seed,
+    metres(x) / RIDGE_BROAD_WAVELENGTH,
+    metres(z) / RIDGE_BROAD_WAVELENGTH,
+  ));
+}
+
+/** The crag octave: as tall as it is wide, which is what makes a face. */
+function cragNoise(seed: number, x: number, z: number): number {
+  return 1 - Math.abs(valueNoise2(
+    seed,
+    metres(x) / RIDGE_STEEP_WAVELENGTH,
+    metres(z) / RIDGE_STEEP_WAVELENGTH,
+  ));
 }
 
 function inlandHeight(seed: number, x: number, z: number, graph: RegionGraph): number {
   const broad = fractalNoise2(seed ^ 0x73a53f19, metres(x), metres(z));
   const detail = valueNoise2(seed ^ 0x13d4a7c5, metres(x) / 19, metres(z) / 19);
   const ridge = ridgedNoise(seed ^ 0x0a5b_3d71, x, z);
+  const crag = cragNoise(seed ^ 0x5d3a_11c7, x, z);
+  // Crags only break out on the high shoulders, so valleys and meadows stay
+  // soft and the drama is where the land is already rising.
+  const cragMask = smoothstep(0.42, 0.78, ridge);
   let height = 0;
   for (const { biome, weight } of biomeWeightsAt(graph, x, z)) {
     const profile = BIOME_TERRAIN[biome];
     height += (profile.base
       + broad * profile.relief
       + detail * profile.detail
-      + ridge * profile.relief * 0.6) * weight;
+      + ridge * voxels(RIDGE_BROAD_AMPLITUDE)
+      + crag * cragMask * voxels(RIDGE_STEEP_AMPLITUDE)) * weight;
   }
+
   return height;
 }
 
@@ -239,7 +278,9 @@ export function surfaceErosionAt(seed: number, x: number, z: number, sample: Ter
   // noise's. The fine octave breaks them up, which is what "eroded" means here.
   const broad = valueNoise2(seed ^ 0x2c1b_3f57, x / 14, z / 14);
   const fine = valueNoise2(seed ^ 0x51a3_9d27, x / 3.5, z / 3.5);
-  return Math.round(broad * SURFACE_EROSION + fine * 0.85);
+  // The fine octave is cosmetic roughness; the crags are structure. When the
+  // two stack against MAX_NATURAL_TERRAIN_STEP it is this one that gives way.
+  return Math.round(broad * SURFACE_EROSION + fine * 0.55);
 }
 
 /** The surface as actually built: smooth height plus erosion. */
