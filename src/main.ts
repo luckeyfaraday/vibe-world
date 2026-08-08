@@ -5,6 +5,7 @@ import { BlockMaterialSet, meshDefinitionsFromRegistry } from "@render/materials
 import { ChunkStreamer } from "@render/streaming/ChunkStreamer";
 import { WORLDGEN_BLOCKS, WorldgenChunkLoader, alphaRegionGraph, terrainHeight } from "@worldgen/index";
 import { MeshWorkerPool } from "./workers/MeshWorkerPool";
+import { Sky } from "@render/Sky";
 import { createBody, eyePosition, PLAYER_EYE_HEIGHT, stepBody, type MoveInput } from "@sim/physics/body";
 
 const WORLD_SEED = 0x51be_2026;
@@ -95,7 +96,10 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 0.95;
 
 const scene = new THREE.Scene();
-scene.background = SKY_COLOR;
+// No flat background: the sky is a dome, and the fog blends into its horizon
+// colour so distant terrain sits on a colour the sky actually has.
+const sky = new Sky((STREAM_RADIUS + 1) * CHUNK_SIZE);
+scene.add(sky.mesh);
 // Keep Three's scene fog in sync for future non-block materials. BlockMaterial
 // performs the same exp2 blend itself because it is a RawShaderMaterial.
 scene.fog = new THREE.FogExp2(SKY_COLOR, FOG_DENSITY);
@@ -120,11 +124,15 @@ const materials = new BlockMaterialSet();
 materials.setSun(
   new THREE.Vector3(SUN_DIRECTION.x, SUN_DIRECTION.y, SUN_DIRECTION.z).normalize(),
   new THREE.Color(0xffeeda),
-  new THREE.Color(0xa9bccd),
+  // Sky overhead, warm earth bounce underneath.
+  new THREE.Color(0xb2c8dc),
+  new THREE.Color(0x4a4034),
 );
 // The second density is the denser blend the cutout groups use; keep the ratio
 // the art direction was tuned at rather than restating both numbers.
 materials.setFog(SKY_COLOR, FOG_DENSITY, FOG_DENSITY * 1.75);
+sky.setSun(new THREE.Vector3(SUN_DIRECTION.x, SUN_DIRECTION.y, SUN_DIRECTION.z).normalize(), new THREE.Color(0xffeeda));
+sky.setColors(SKY_COLOR, new THREE.Color(0x5f93c6));
 const meshWorkers = new MeshWorkerPool();
 const worldgenWorkers = new WorldgenChunkLoader(WORLD_SEED, undefined, 4);
 const streamer = new ChunkStreamer(world, WORLDGEN_BLOCKS, scene, materials, meshWorkers, worldgenWorkers, {
@@ -511,6 +519,8 @@ function frame(): void {
   moveCamera(delta);
   camera.rotation.set(pitch, yaw, 0);
   materials.setTime(elapsedMs / 1000);
+  sky.setTime(elapsedMs / 1000);
+  sky.follow(camera);
   if (!capturePaused) lastStats = streamer.update(camera);
   maximumLoadedChunks = Math.max(maximumLoadedChunks, world.loadedChunkCount);
   renderer.render(scene, camera);
@@ -536,6 +546,7 @@ requestAnimationFrame(frame);
 
 window.addEventListener("beforeunload", () => {
   streamer.dispose();
+  sky.dispose();
   worldgenWorkers.terminate();
   meshWorkers.terminate();
   materials.dispose();

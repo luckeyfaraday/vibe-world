@@ -113,6 +113,7 @@ precision highp int;
 uniform vec3 sunDirection;
 uniform vec3 sunColor;
 uniform vec3 ambientColor;
+uniform vec3 groundColor;
 uniform float aoStrength;
 uniform float surfaceAlpha;
 uniform vec3 fogColor;
@@ -165,7 +166,19 @@ void main() {
   // makes no difference to the ground beneath it — which is the opposite of the
   // references, where that shade is most of the depth in the image. The
   // residual term is bounced light, which does reach under a crown.
-  vec3 lighting = ambientColor * (0.42 + 0.58 * sky) + sunColor * (sun * 0.72) + blockLight;
+  /*
+   * Hemisphere ambient: sky from above, bounced ground light from below.
+   *
+   * A single ambient colour gives every upward face one tone and every vertical
+   * face another, so a flat-coloured voxel world resolves into two flat greys
+   * and reads as cardboard. Letting the ambient swing from cool sky overhead to
+   * warm bounce underneath gives each of the six face directions its own value,
+   * which is where the form in the references comes from — there is no other
+   * shading cue on an untextured cube.
+   */
+  float upness = normal.y * 0.5 + 0.5;
+  vec3 hemisphere = mix(groundColor, ambientColor, upness * upness);
+  vec3 lighting = hemisphere * (0.42 + 0.58 * sky) + sunColor * (sun * 0.72) + blockLight;
   // The classic three-neighbour voxel AO curve deliberately keeps the deepest
   // corner dark enough to read beneath foliage and at concave masonry joins.
   // Deeper and wider than a pure three-neighbour curve. Contact shading is
@@ -196,11 +209,12 @@ export class BlockMaterialSet {
     return this[group];
   }
 
-  setSun(direction: THREE.Vector3, color: THREE.Color, ambient: THREE.Color): void {
+  setSun(direction: THREE.Vector3, color: THREE.Color, sky: THREE.Color, ground: THREE.Color): void {
     for (const material of [this.opaque, this.cutout, this.transparent, this.water]) {
       material.uniforms["sunDirection"]!.value.copy(direction);
       material.uniforms["sunColor"]!.value.copy(color);
-      material.uniforms["ambientColor"]!.value.copy(ambient);
+      material.uniforms["ambientColor"]!.value.copy(sky);
+      material.uniforms["groundColor"]!.value.copy(ground);
     }
   }
 
@@ -242,6 +256,7 @@ export class BlockMaterialSet {
         sunDirection: { value: new THREE.Vector3(0.4, 0.8, 0.2) },
         sunColor: { value: new THREE.Color(0xffffff) },
         ambientColor: { value: new THREE.Color(0.3, 0.34, 0.42) },
+        groundColor: { value: new THREE.Color(0.17, 0.15, 0.12) },
         aoStrength: { value: 1 },
         time: { value: 0 },
         // In voxels: a blade tip travels about a quarter of a metre.
