@@ -44,7 +44,7 @@ const STREAM_RADIUS = queryNumber("radius", 12);
  * the rescale. Sixteen metres up and down covers surface relief, and the window
  * follows the player down into caves.
  */
-const STREAM_VERTICAL_RADIUS = queryNumber("verticalRadius", 4);
+const STREAM_VERTICAL_RADIUS = queryNumber("verticalRadius", 6);
 
 /**
  * Fog has to close before the streaming radius does, or the world visibly ends

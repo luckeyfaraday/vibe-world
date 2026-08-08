@@ -33,10 +33,22 @@ function profile(baseMetres: number, reliefMetres: number, detailMetres: number)
 }
 
 /** Deeply immutable profiles for the full biome vocabulary; Alpha selects three. */
+/*
+ * Relief was far too small to be the world the references show.
+ *
+ * Measured, the whole 1 km map spanned 15.5 m from its lowest point to its
+ * highest — a putting green. Nothing was ever steep enough for the slope
+ * classifier to call it rock, so the rock face in `vibeshot 01-54-38` had
+ * nothing to be built from. Forest and plains now carry real hills.
+ *
+ * The gradient still lands well inside MAX_NATURAL_TERRAIN_STEP: the broad
+ * octave is 22 m over a 180 m wavelength and the detail 4 m over 19 m, so
+ * around one voxel of rise per voxel travelled against a limit of four.
+ */
 export const BIOME_TERRAIN: Readonly<Record<BiomeId, TerrainProfile>> = Object.freeze({
-  forest: profile(8, 9, 2.5),
-  plains: profile(5, 4, 1.5),
-  coast: profile(1, 3, 1),
+  forest: profile(11, 21, 4),
+  plains: profile(7, 10, 2.2),
+  coast: profile(1, 4, 1.2),
   mountains: profile(29, 28, 5),
   swamp: profile(2, 2, 1),
   desert: profile(8, 8, 3),
@@ -90,13 +102,31 @@ export function distanceFromWorldEdge(x: number, z: number): number {
   return Math.min(x, z, WORLD_EXTENT - 1 - x, WORLD_EXTENT - 1 - z);
 }
 
+/**
+ * Ridged noise: sharp crests where the field crosses zero, smooth troughs
+ * between them.
+ *
+ * Raising the smooth octaves alone gave a 27 m map that was still a putting
+ * green — the relief was spread over hundreds of metres, so the steepest ground
+ * anywhere rose 50 voxels across 240 and no slope ever reached the threshold
+ * for rock. Bluffs need short-wavelength *creases*, which is exactly what
+ * folding the noise about zero produces.
+ */
+function ridgedNoise(seed: number, x: number, z: number): number {
+  return 1 - Math.abs(valueNoise2(seed, metres(x) / 46, metres(z) / 46));
+}
+
 function inlandHeight(seed: number, x: number, z: number, graph: RegionGraph): number {
   const broad = fractalNoise2(seed ^ 0x73a53f19, metres(x), metres(z));
   const detail = valueNoise2(seed ^ 0x13d4a7c5, metres(x) / 19, metres(z) / 19);
+  const ridge = ridgedNoise(seed ^ 0x0a5b_3d71, x, z);
   let height = 0;
   for (const { biome, weight } of biomeWeightsAt(graph, x, z)) {
     const profile = BIOME_TERRAIN[biome];
-    height += (profile.base + broad * profile.relief + detail * profile.detail) * weight;
+    height += (profile.base
+      + broad * profile.relief
+      + detail * profile.detail
+      + ridge * profile.relief * 0.6) * weight;
   }
   return height;
 }

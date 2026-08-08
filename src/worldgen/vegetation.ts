@@ -19,13 +19,15 @@ import type { BiomeId, RegionGraph } from "./types";
  */
 
 /**
- * One candidate tree per 4 m cell; density then thins them per biome.
+ * One candidate tree per 7 m cell; density then thins them per biome.
  *
- * A forest in the references is a *closed* canopy — the crowns touch, the
- * ground is in continuous shade, and sky shows only in gaps. At 9 m spacing the
- * trees stood alone in a meadow and every shadow fell between them.
+ * Crowns are 5-9 m across, so this puts them just about touching — a closed
+ * canopy with gaps in it, which is what the references show. At 4 m spacing
+ * they overlapped several deep and the whole world became one solid green
+ * mass with no ground, no sky and nowhere to stand; at 9 m they stood alone in
+ * a meadow and no shadow ever landed on anything.
  */
-const TREE_CELL = voxels(4);
+const TREE_CELL = voxels(7);
 /**
  * Trunk half-width in voxels: 2-3, so a trunk reads 4-6 voxels across, i.e.
  * 50-75 cm.
@@ -62,9 +64,9 @@ export const MAX_VEGETATION_HEIGHT = TRUNK_HEIGHT_MIN + TRUNK_HEIGHT_SPAN
   + 2 * (CANOPY_RADIUS_MIN + CANOPY_RADIUS_SPAN);
 
 const TREE_DENSITY: Partial<Record<BiomeId, number>> = {
-  forest: 0.8,
-  "ancient-woods": 0.88,
-  plains: 0.05,
+  forest: 0.6,
+  "ancient-woods": 0.68,
+  plains: 0.04,
   swamp: 0.3,
   marsh: 0.2,
   highlands: 0.15,

@@ -186,9 +186,11 @@ export function generate(seed: number, cx: number, cy: number, cz: number): Pale
       const bareStone = bare && valueNoise2(normalizedSeed ^ 0x2fd8_1e47, worldX / 9, worldZ / 9) > 0.15;
       const steepness = slopeAt(x, z);
       const outcrop = hashFloat(normalizedSeed ^ 0x6c8e_31b7, worldX >> 3, 0, worldZ >> 3);
-      // Rise over three voxels: about one in two counts as a rock face, and
-      // outcrops break through on merely rolling ground now and then.
-      const rocky = steepness >= 5 + outcrop * 3 || (steepness >= 3 && outcrop > 0.86);
+      // Rise over three voxels. The threshold is low deliberately: at 5 only a
+      // hundredth of the map came out as rock, and the references put whole
+      // hillsides in it. Anything climbing faster than about one in three is
+      // stone, and outcrops break through on merely rolling ground as well.
+      const rocky = steepness >= 3 + outcrop * 2 || (steepness >= 2 && outcrop > 0.78);
       rockColumns[columnIndex] = rocky || bare ? 1 : 0;
       for (let y = 0; y < CHUNK_SIZE; y += 1) {
         const worldY = worldMinY + y;
