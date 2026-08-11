@@ -214,7 +214,7 @@ window.addEventListener("resize", resize);
 resize();
 
 interface CameraPose {
-  readonly label: "coast" | "forest" | "plains";
+  readonly label: "coast" | "forest" | "plains" | "meadow-eye" | "forest-eye";
   readonly position: THREE.Vector3;
   readonly target: THREE.Vector3;
 }
@@ -298,6 +298,34 @@ function landscapePose(
   };
 }
 
+/**
+ * Standing in it, rather than flying over it.
+ *
+ * The other three poses all sit twelve metres up and look down, which is a
+ * drone shot — and every visual comparison this project has made against the
+ * vibeshots has used one. The references are all taken from the player's eye,
+ * inside the vegetation, with the horizon at eye level and grass filling the
+ * bottom of the frame. Judging a ground-level art target from a drone is most
+ * of why the two have never matched: at twelve metres the grass is below you,
+ * the canopy is beside you rather than overhead, and half the frame is sky.
+ */
+function eyeLevelPose(
+  label: CameraPose["label"],
+  x: number,
+  z: number,
+  lookX: number,
+  lookZ: number,
+): CameraPose {
+  const eyeY = terrainHeight(WORLD_SEED, x, z, graph) + PLAYER_EYE_HEIGHT;
+  return {
+    label,
+    position: new THREE.Vector3(x, eyeY, z),
+    // Level, or very slightly down — the references hold the horizon near the
+    // middle of the frame rather than tipping toward the ground.
+    target: new THREE.Vector3(lookX, eyeY - m(1.5), lookZ),
+  };
+}
+
 const benchmarkPoses: readonly CameraPose[] = [
   {
     label: "coast",
@@ -307,6 +335,20 @@ const benchmarkPoses: readonly CameraPose[] = [
   },
   landscapePose("forest", forestSite?.x ?? m(430), forestSite?.z ?? m(430), -m(18), m(15)),
   landscapePose("plains", plainsSite?.x ?? m(650), plainsSite?.z ?? m(590), -m(20), m(14)),
+  eyeLevelPose(
+    "meadow-eye",
+    (plainsSite?.x ?? m(650)) - m(20),
+    (plainsSite?.z ?? m(590)) + m(14),
+    plainsSite?.x ?? m(650),
+    plainsSite?.z ?? m(590),
+  ),
+  eyeLevelPose(
+    "forest-eye",
+    (forestSite?.x ?? m(430)) - m(18),
+    (forestSite?.z ?? m(430)) + m(15),
+    forestSite?.x ?? m(430),
+    forestSite?.z ?? m(430),
+  ),
 ];
 
 function orientToward(target: THREE.Vector3): void {
