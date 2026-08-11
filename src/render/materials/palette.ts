@@ -1,3 +1,5 @@
+import * as THREE from "three";
+
 /**
  * Per-voxel colour, which is the whole look.
  *
@@ -15,6 +17,33 @@
  * mergeable *and* reads better: the references show mottled patches, not
  * per-voxel static.
  */
+
+/**
+ * A light or fog colour in the same space the palette above is written in.
+ *
+ * Everything here is packed as raw sRGB bytes and handed to the shader as-is,
+ * and the shaders are `RawShaderMaterial`s — Three injects its tone-mapping and
+ * output-encoding chunks only into its own materials, so what a shader writes to
+ * `outColor` is what the screen shows. The renderer therefore works entirely in
+ * display space.
+ *
+ * `new THREE.Color(0xd2d6d1)` does not respect that. With `ColorManagement`
+ * enabled — the default since r152 — it reads the hex as sRGB and converts it to
+ * the linear working space, so a light authored as 0.824 arrives at the shader as
+ * 0.644 and multiplies an sRGB albedo by it. The ambient, the ground bounce and
+ * the fog were all landing well under the values written for them, worst on the
+ * bounce (0x838c6d: 0.514 intended, 0.231 applied) — which is the term carrying
+ * every vertical face, and so most of a grass field seen from standing height.
+ * Measured, that put terrain midtones at 0.166 against the references' 0.253-0.359.
+ *
+ * Declaring the hex as already-linear skips the conversion, which is what makes
+ * these numbers mean what they say. The alternative — linearising the palette and
+ * encoding on output — is the more standard pipeline, but it would move every
+ * albedo in `VOXEL_COLORS` and those were solved against the reference stills.
+ */
+export function displayColor(hex: number): THREE.Color {
+  return new THREE.Color().setHex(hex, THREE.LinearSRGBColorSpace);
+}
 
 /** Discrete shades per block. More is smoother; fewer merges better. */
 export const SHADE_COUNT = 8;

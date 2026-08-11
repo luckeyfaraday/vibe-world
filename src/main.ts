@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { CHUNK_SIZE, SEA_LEVEL, SUN_DIRECTION, VOXELS_PER_METRE, WORLD_EXTENT } from "@sim/world/constants";
 import { VoxelWorld } from "@sim/world/world";
 import { BlockMaterialSet, meshDefinitionsFromRegistry } from "@render/materials/BlockMaterial";
+import { displayColor } from "@render/materials/palette";
 import { ChunkStreamer } from "@render/streaming/ChunkStreamer";
 import { WORLDGEN_BLOCKS, WorldgenChunkLoader, alphaRegionGraph, terrainHeight } from "@worldgen/index";
 import { MeshWorkerPool } from "./workers/MeshWorkerPool";
@@ -52,23 +53,22 @@ const STREAM_VERTICAL_RADIUS = queryNumber("verticalRadius", 6);
  * at a hard edge — but the job it is actually doing is aerial perspective, and
  * that is a *mid-range* effect.
  *
- * An exp2 curve is deliberately flat near the viewer, so at 0.0022 the fog did
- * essentially nothing until the streaming edge: 15% at twenty metres, and hills
- * met the sky at full contrast and full saturation. The references lose contrast
- * steadily with distance, which is what separates their near grass from their
- * far treeline.
+ * Derived from the radius rather than picked, because the two were drifting
+ * apart: the density was hand-tuned while `radius` stayed overridable from the
+ * URL, so every radius but the default got a haze meant for a different draw
+ * distance. Tying them together means the world always fades out just as it runs
+ * out, whatever reach it is running at.
  *
- * Solved against the combined near/horizon blend in BlockMaterial rather than
- * picked: this gives ~2% at 8 m, 18% at 20 m, 43% at 32 m and 71% at the radius,
- * so the world fades out well before it runs out.
- *
- * 0.0030 was tried first and overshot. Fog is a *blend toward the sky*, so every
- * point of it is a point of chroma off the terrain, and at 0.0030 the mid-ground
- * lost enough saturation to drag a whole meadow from 48% down to 35% against the
- * references' 60%. The references do lose contrast with distance, but toward a
- * dark, still-green haze rather than a pale blue veil.
+ * `EDGE` is how opaque the haze is at the streaming boundary. 0.85 hides the
+ * edge without painting the far third of the frame flat — the fourth-power
+ * falloff in BlockMaterial does the rest, staying nearly clear through the
+ * mid-ground and closing hard only over the last 40% of the distance.
  */
-const FOG_DENSITY = 0.0024;
+const FOG_EDGE_OPACITY = 0.85;
+function fogDensityForRadius(radiusInChunks: number): number {
+  return Math.pow(-Math.log(1 - FOG_EDGE_OPACITY), 1 / 4) / (radiusInChunks * CHUNK_SIZE);
+}
+const FOG_DENSITY = fogDensityForRadius(STREAM_RADIUS);
 /**
  * Horizon sky, and therefore the colour distance fades into.
  *
@@ -78,7 +78,7 @@ const FOG_DENSITY = 0.0024;
  * costs the sky very little — it still reads as sky, against a zenith that is
  * still properly blue — and hands all of it back to the land.
  */
-const SKY_COLOR = new THREE.Color(0xb2c2c8);
+const SKY_COLOR = displayColor(0xb2c2c8);
 
 const boot = document.querySelector<HTMLElement>("#boot");
 let bootFailure: string | null = null;
@@ -117,6 +117,22 @@ if (boot) boot.textContent = "Starting…";
 
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+/*
+ * These three reach no pixel this project currently draws, and saying so is the
+ * point of the comment.
+ *
+ * Three implements output encoding and tone mapping as shader chunks that it
+ * injects into its own materials. Everything in this scene — terrain, water, the
+ * sky dome — is a `RawShaderMaterial`, whose source Three passes through
+ * untouched, so whatever those shaders write to `outColor` is what the screen
+ * shows. Turning ACES on here changed nothing; so would turning it off.
+ *
+ * They are left set so that any built-in material added later is handled
+ * sensibly, but the voxel look is governed entirely by the shaders in
+ * BlockMaterial.ts and Sky.ts, and by `displayColor` in palette.ts, which keeps
+ * their colours in the display space they write into. Tuning exposure here to
+ * chase a brightness problem will do nothing at all.
+ */
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 0.95;
@@ -157,7 +173,7 @@ const materials = new BlockMaterialSet();
 // *value* gradient from zenith to bounce, not a colour one.
 materials.setSun(
   new THREE.Vector3(SUN_DIRECTION.x, SUN_DIRECTION.y, SUN_DIRECTION.z).normalize(),
-  new THREE.Color(0xffeeda),
+  displayColor(0xffeeda),
   // Sky overhead, bounced ground light underneath. The bounce carries most of
   // the light on vertical faces, so it is far brighter than it looks it should
   // be: at 0x4a4034 a shaded side face landed at 9% value against the
@@ -169,14 +185,12 @@ materials.setSun(
   // and the world went chalky. Light bouncing off a forest floor is green, so
   // tinting the bounce toward the foliage lifts the green channel hardest and
   // buys the value back without spending the chroma.
-  new THREE.Color(0xd2d6d1),
-  new THREE.Color(0x838c6d),
+  displayColor(0xd2d6d1),
+  displayColor(0x838c6d),
 );
-// The second density is the denser blend the cutout groups use; keep the ratio
-// the art direction was tuned at rather than restating both numbers.
-materials.setFog(SKY_COLOR, FOG_DENSITY, FOG_DENSITY * 1.75);
-sky.setSun(new THREE.Vector3(SUN_DIRECTION.x, SUN_DIRECTION.y, SUN_DIRECTION.z).normalize(), new THREE.Color(0xffeeda));
-sky.setColors(SKY_COLOR, new THREE.Color(0x5f93c6));
+materials.setFog(SKY_COLOR, FOG_DENSITY);
+sky.setSun(new THREE.Vector3(SUN_DIRECTION.x, SUN_DIRECTION.y, SUN_DIRECTION.z).normalize(), displayColor(0xffeeda));
+sky.setColors(SKY_COLOR, displayColor(0x5f93c6));
 const meshWorkers = new MeshWorkerPool();
 const worldgenWorkers = new WorldgenChunkLoader(WORLD_SEED, undefined, 4);
 const streamer = new ChunkStreamer(world, WORLDGEN_BLOCKS, scene, materials, meshWorkers, worldgenWorkers, {
@@ -217,7 +231,7 @@ window.addEventListener("resize", resize);
 resize();
 
 interface CameraPose {
-  readonly label: "coast" | "forest" | "plains";
+  readonly label: "coast" | "forest" | "plains" | "meadow-eye" | "forest-eye";
   readonly position: THREE.Vector3;
   readonly target: THREE.Vector3;
 }
@@ -301,6 +315,34 @@ function landscapePose(
   };
 }
 
+/**
+ * Standing in it, rather than flying over it.
+ *
+ * The other three poses all sit twelve metres up and look down, which is a
+ * drone shot — and every visual comparison this project has made against the
+ * vibeshots has used one. The references are all taken from the player's eye,
+ * inside the vegetation, with the horizon at eye level and grass filling the
+ * bottom of the frame. Judging a ground-level art target from a drone is most
+ * of why the two have never matched: at twelve metres the grass is below you,
+ * the canopy is beside you rather than overhead, and half the frame is sky.
+ */
+function eyeLevelPose(
+  label: CameraPose["label"],
+  x: number,
+  z: number,
+  lookX: number,
+  lookZ: number,
+): CameraPose {
+  const eyeY = terrainHeight(WORLD_SEED, x, z, graph) + PLAYER_EYE_HEIGHT;
+  return {
+    label,
+    position: new THREE.Vector3(x, eyeY, z),
+    // Level, or very slightly down — the references hold the horizon near the
+    // middle of the frame rather than tipping toward the ground.
+    target: new THREE.Vector3(lookX, eyeY - m(1.5), lookZ),
+  };
+}
+
 const benchmarkPoses: readonly CameraPose[] = [
   {
     label: "coast",
@@ -310,6 +352,20 @@ const benchmarkPoses: readonly CameraPose[] = [
   },
   landscapePose("forest", forestSite?.x ?? m(430), forestSite?.z ?? m(430), -m(18), m(15)),
   landscapePose("plains", plainsSite?.x ?? m(650), plainsSite?.z ?? m(590), -m(20), m(14)),
+  eyeLevelPose(
+    "meadow-eye",
+    (plainsSite?.x ?? m(650)) - m(20),
+    (plainsSite?.z ?? m(590)) + m(14),
+    plainsSite?.x ?? m(650),
+    plainsSite?.z ?? m(590),
+  ),
+  eyeLevelPose(
+    "forest-eye",
+    (forestSite?.x ?? m(430)) - m(18),
+    (forestSite?.z ?? m(430)) + m(15),
+    forestSite?.x ?? m(430),
+    forestSite?.z ?? m(430),
+  ),
 ];
 
 function orientToward(target: THREE.Vector3): void {
