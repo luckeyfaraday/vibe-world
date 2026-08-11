@@ -52,23 +52,22 @@ const STREAM_VERTICAL_RADIUS = queryNumber("verticalRadius", 6);
  * at a hard edge — but the job it is actually doing is aerial perspective, and
  * that is a *mid-range* effect.
  *
- * An exp2 curve is deliberately flat near the viewer, so at 0.0022 the fog did
- * essentially nothing until the streaming edge: 15% at twenty metres, and hills
- * met the sky at full contrast and full saturation. The references lose contrast
- * steadily with distance, which is what separates their near grass from their
- * far treeline.
+ * Derived from the radius rather than picked, because the two were drifting
+ * apart: the density was hand-tuned while `radius` stayed overridable from the
+ * URL, so every radius but the default got a haze meant for a different draw
+ * distance. Tying them together means the world always fades out just as it runs
+ * out, whatever reach it is running at.
  *
- * Solved against the combined near/horizon blend in BlockMaterial rather than
- * picked: this gives ~2% at 8 m, 18% at 20 m, 43% at 32 m and 71% at the radius,
- * so the world fades out well before it runs out.
- *
- * 0.0030 was tried first and overshot. Fog is a *blend toward the sky*, so every
- * point of it is a point of chroma off the terrain, and at 0.0030 the mid-ground
- * lost enough saturation to drag a whole meadow from 48% down to 35% against the
- * references' 60%. The references do lose contrast with distance, but toward a
- * dark, still-green haze rather than a pale blue veil.
+ * `EDGE` is how opaque the haze is at the streaming boundary. 0.85 hides the
+ * edge without painting the far third of the frame flat — the fourth-power
+ * falloff in BlockMaterial does the rest, staying nearly clear through the
+ * mid-ground and closing hard only over the last 40% of the distance.
  */
-const FOG_DENSITY = 0.0024;
+const FOG_EDGE_OPACITY = 0.85;
+function fogDensityForRadius(radiusInChunks: number): number {
+  return Math.pow(-Math.log(1 - FOG_EDGE_OPACITY), 1 / 4) / (radiusInChunks * CHUNK_SIZE);
+}
+const FOG_DENSITY = fogDensityForRadius(STREAM_RADIUS);
 /**
  * Horizon sky, and therefore the colour distance fades into.
  *
@@ -172,9 +171,7 @@ materials.setSun(
   new THREE.Color(0xd2d6d1),
   new THREE.Color(0x838c6d),
 );
-// The second density is the denser blend the cutout groups use; keep the ratio
-// the art direction was tuned at rather than restating both numbers.
-materials.setFog(SKY_COLOR, FOG_DENSITY, FOG_DENSITY * 1.75);
+materials.setFog(SKY_COLOR, FOG_DENSITY);
 sky.setSun(new THREE.Vector3(SUN_DIRECTION.x, SUN_DIRECTION.y, SUN_DIRECTION.z).normalize(), new THREE.Color(0xffeeda));
 sky.setColors(SKY_COLOR, new THREE.Color(0x5f93c6));
 const meshWorkers = new MeshWorkerPool();
