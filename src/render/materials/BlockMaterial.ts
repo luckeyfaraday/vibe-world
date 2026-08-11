@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import type { BlockRegistry } from "../../sim/world/types";
 import type { BlockMeshDef, PackedMeshGroup, RenderGroup } from "../meshing/types";
-import { colorForBlockName } from "./palette";
+import { colorForBlockName, displayColor } from "./palette";
 
 /**
  * Mesh definitions for a block registry: albedo and render group per block.
@@ -296,19 +296,19 @@ export class BlockMaterialSet {
       fragmentShader: FRAGMENT_SHADER,
       uniforms: {
         sunDirection: { value: new THREE.Vector3(0.4, 0.8, 0.2) },
-        sunColor: { value: new THREE.Color(0xffffff) },
+        sunColor: { value: displayColor(0xffffff) },
         // The calibrated pair, matching main.ts. The palette in palette.ts was
         // solved against exactly these, so a page that forgets to call setSun
         // still renders the colours the palette was authored for.
-        ambientColor: { value: new THREE.Color(0xd2d6d1) },
-        groundColor: { value: new THREE.Color(0x838c6d) },
+        ambientColor: { value: displayColor(0xd2d6d1) },
+        groundColor: { value: displayColor(0x838c6d) },
         aoStrength: { value: 1 },
         time: { value: 0 },
         // In voxels: a blade tip travels about a quarter of a metre.
         windStrength: { value: 2.0 },
         surfaceAlpha: { value: group === "water" ? 0.72 : group === "transparent" ? 0.55 : 1 },
         waterMode: { value: group === "water" ? 1 : 0 },
-        fogColor: { value: new THREE.Color(0x92b8d8) },
+        fogColor: { value: displayColor(0x92b8d8) },
         // Matches fogDensityForRadius(12) in main.ts, so a page that forgets to
         // call setFog still fades out at the default streaming radius.
         fogDensity: { value: 0.0031 },

@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { displayColor } from "./materials/palette";
 
 /**
  * Sky dome.
@@ -85,10 +86,10 @@ export class Sky {
       vertexShader: VERTEX_SHADER,
       fragmentShader: FRAGMENT_SHADER,
       uniforms: {
-        horizonColor: { value: new THREE.Color(0xbcd2e4) },
-        zenithColor: { value: new THREE.Color(0x5b8fc4) },
+        horizonColor: { value: displayColor(0xbcd2e4) },
+        zenithColor: { value: displayColor(0x5b8fc4) },
         sunDirection: { value: new THREE.Vector3(0.46, 0.72, 0.52) },
-        sunColor: { value: new THREE.Color(0xffeeda) },
+        sunColor: { value: displayColor(0xffeeda) },
         time: { value: 0 },
       },
       side: THREE.BackSide,

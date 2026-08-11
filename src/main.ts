@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { CHUNK_SIZE, SEA_LEVEL, SUN_DIRECTION, VOXELS_PER_METRE, WORLD_EXTENT } from "@sim/world/constants";
 import { VoxelWorld } from "@sim/world/world";
 import { BlockMaterialSet, meshDefinitionsFromRegistry } from "@render/materials/BlockMaterial";
+import { displayColor } from "@render/materials/palette";
 import { ChunkStreamer } from "@render/streaming/ChunkStreamer";
 import { WORLDGEN_BLOCKS, WorldgenChunkLoader, alphaRegionGraph, terrainHeight } from "@worldgen/index";
 import { MeshWorkerPool } from "./workers/MeshWorkerPool";
@@ -77,7 +78,7 @@ const FOG_DENSITY = fogDensityForRadius(STREAM_RADIUS);
  * costs the sky very little — it still reads as sky, against a zenith that is
  * still properly blue — and hands all of it back to the land.
  */
-const SKY_COLOR = new THREE.Color(0xb2c2c8);
+const SKY_COLOR = displayColor(0xb2c2c8);
 
 const boot = document.querySelector<HTMLElement>("#boot");
 let bootFailure: string | null = null;
@@ -116,6 +117,22 @@ if (boot) boot.textContent = "Starting…";
 
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+/*
+ * These three reach no pixel this project currently draws, and saying so is the
+ * point of the comment.
+ *
+ * Three implements output encoding and tone mapping as shader chunks that it
+ * injects into its own materials. Everything in this scene — terrain, water, the
+ * sky dome — is a `RawShaderMaterial`, whose source Three passes through
+ * untouched, so whatever those shaders write to `outColor` is what the screen
+ * shows. Turning ACES on here changed nothing; so would turning it off.
+ *
+ * They are left set so that any built-in material added later is handled
+ * sensibly, but the voxel look is governed entirely by the shaders in
+ * BlockMaterial.ts and Sky.ts, and by `displayColor` in palette.ts, which keeps
+ * their colours in the display space they write into. Tuning exposure here to
+ * chase a brightness problem will do nothing at all.
+ */
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 0.95;
@@ -156,7 +173,7 @@ const materials = new BlockMaterialSet();
 // *value* gradient from zenith to bounce, not a colour one.
 materials.setSun(
   new THREE.Vector3(SUN_DIRECTION.x, SUN_DIRECTION.y, SUN_DIRECTION.z).normalize(),
-  new THREE.Color(0xffeeda),
+  displayColor(0xffeeda),
   // Sky overhead, bounced ground light underneath. The bounce carries most of
   // the light on vertical faces, so it is far brighter than it looks it should
   // be: at 0x4a4034 a shaded side face landed at 9% value against the
@@ -168,12 +185,12 @@ materials.setSun(
   // and the world went chalky. Light bouncing off a forest floor is green, so
   // tinting the bounce toward the foliage lifts the green channel hardest and
   // buys the value back without spending the chroma.
-  new THREE.Color(0xd2d6d1),
-  new THREE.Color(0x838c6d),
+  displayColor(0xd2d6d1),
+  displayColor(0x838c6d),
 );
 materials.setFog(SKY_COLOR, FOG_DENSITY);
-sky.setSun(new THREE.Vector3(SUN_DIRECTION.x, SUN_DIRECTION.y, SUN_DIRECTION.z).normalize(), new THREE.Color(0xffeeda));
-sky.setColors(SKY_COLOR, new THREE.Color(0x5f93c6));
+sky.setSun(new THREE.Vector3(SUN_DIRECTION.x, SUN_DIRECTION.y, SUN_DIRECTION.z).normalize(), displayColor(0xffeeda));
+sky.setColors(SKY_COLOR, displayColor(0x5f93c6));
 const meshWorkers = new MeshWorkerPool();
 const worldgenWorkers = new WorldgenChunkLoader(WORLD_SEED, undefined, 4);
 const streamer = new ChunkStreamer(world, WORLDGEN_BLOCKS, scene, materials, meshWorkers, worldgenWorkers, {
