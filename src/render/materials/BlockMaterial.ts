@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import type { BlockRegistry } from "../../sim/world/types";
 import type { BlockMeshDef, PackedMeshGroup, RenderGroup } from "../meshing/types";
-import { colorForBlockName } from "./palette";
+import { colorForBlockName, displayColor } from "./palette";
 
 /**
  * Mesh definitions for a block registry: albedo and render group per block.
@@ -118,7 +118,6 @@ uniform float aoStrength;
 uniform float surfaceAlpha;
 uniform vec3 fogColor;
 uniform float fogDensity;
-uniform float horizonFogDensity;
 in vec3 vColor;
 in vec4 vLight;
 in float vAo;
@@ -210,9 +209,29 @@ void main() {
   // deep enough to take the hue out with the light.
   float ao = mix(1.0, mix(1.0, 0.50, pow(vAo, 0.75)), aoStrength);
   vec3 litColor = vColor * lighting * ao + waterTint + vec3(specular) * sunColor * sky;
-  float distanceFog = 1.0 - exp(-pow(fogDensity * vFogDepth, 2.0));
-  float horizonFog = 1.0 - exp(-pow(horizonFogDensity * max(0.0, vFogDepth - 72.0), 2.0));
-  float fogFactor = clamp(1.0 - (1.0 - distanceFog) * (1.0 - horizonFog * 0.38), 0.0, 1.0);
+  /*
+   * Aerial perspective, as a fourth-power falloff rather than a squared one.
+   *
+   * Fog here is doing two jobs that pull in opposite directions: it is the
+   * distance cue, and it is what hides the streaming edge. An exp2 curve spends
+   * most of its range on the first job and arrives at the edge still translucent,
+   * so the density has to be raised until the edge is covered — and that is paid
+   * for in the mid-ground, where the eye actually reads the landscape.
+   *
+   * Measured against the vibeshots, that trade was being lost badly. Their
+   * terrain saturation is flat with depth (0.598 -> 0.648 across near/mid/far in
+   * 01-52-42); ours fell 0.434 -> 0.275, and in the far band 85% of pixels had
+   * gone to the fog colour rather than the land.
+   *
+   * A fourth power is nearly flat until ~60% of the draw distance and then
+   * closes hard, which does both jobs better at once: at radius 12 it is 6% fog
+   * at 20 m against the old 18%, 25% at 30 m against 39%, and still reaches 85%
+   * at the edge where the old curve only reached 71%.
+   */
+  float distanceFog = 1.0 - exp(-pow(fogDensity * vFogDepth, 4.0));
+  // The separate horizon band is what the steep tail replaces; keeping both
+  // would double-count the edge and pull the haze back into the mid-ground.
+  float fogFactor = clamp(distanceFog, 0.0, 1.0);
   outColor = vec4(mix(litColor, fogColor, fogFactor), alpha);
 }`;
 
@@ -242,11 +261,10 @@ export class BlockMaterialSet {
     }
   }
 
-  setFog(color: THREE.Color, density: number, horizonDensity = density * 1.7): void {
+  setFog(color: THREE.Color, density: number): void {
     for (const material of [this.opaque, this.cutout, this.transparent, this.water]) {
       material.uniforms["fogColor"]!.value.copy(color);
       material.uniforms["fogDensity"]!.value = density;
-      material.uniforms["horizonFogDensity"]!.value = horizonDensity;
     }
   }
 
@@ -278,21 +296,22 @@ export class BlockMaterialSet {
       fragmentShader: FRAGMENT_SHADER,
       uniforms: {
         sunDirection: { value: new THREE.Vector3(0.4, 0.8, 0.2) },
-        sunColor: { value: new THREE.Color(0xffffff) },
+        sunColor: { value: displayColor(0xffffff) },
         // The calibrated pair, matching main.ts. The palette in palette.ts was
         // solved against exactly these, so a page that forgets to call setSun
         // still renders the colours the palette was authored for.
-        ambientColor: { value: new THREE.Color(0xd2d6d1) },
-        groundColor: { value: new THREE.Color(0x838c6d) },
+        ambientColor: { value: displayColor(0xd2d6d1) },
+        groundColor: { value: displayColor(0x838c6d) },
         aoStrength: { value: 1 },
         time: { value: 0 },
         // In voxels: a blade tip travels about a quarter of a metre.
         windStrength: { value: 2.0 },
         surfaceAlpha: { value: group === "water" ? 0.72 : group === "transparent" ? 0.55 : 1 },
         waterMode: { value: group === "water" ? 1 : 0 },
-        fogColor: { value: new THREE.Color(0x92b8d8) },
-        fogDensity: { value: 0.003 },
-        horizonFogDensity: { value: 0.00525 },
+        fogColor: { value: displayColor(0x92b8d8) },
+        // Matches fogDensityForRadius(16) in main.ts, so a page that forgets to
+        // call setFog still fades out at the default streaming radius.
+        fogDensity: { value: 0.0023 },
       },
       transparent: blended,
       depthWrite: !blended,
