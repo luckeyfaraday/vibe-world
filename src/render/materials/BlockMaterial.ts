@@ -309,9 +309,9 @@ export class BlockMaterialSet {
         surfaceAlpha: { value: group === "water" ? 0.72 : group === "transparent" ? 0.55 : 1 },
         waterMode: { value: group === "water" ? 1 : 0 },
         fogColor: { value: displayColor(0x92b8d8) },
-        // Matches fogDensityForRadius(12) in main.ts, so a page that forgets to
+        // Matches fogDensityForRadius(16) in main.ts, so a page that forgets to
         // call setFog still fades out at the default streaming radius.
-        fogDensity: { value: 0.0031 },
+        fogDensity: { value: 0.0023 },
       },
       transparent: blended,
       depthWrite: !blended,

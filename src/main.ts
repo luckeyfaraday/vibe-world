@@ -37,14 +37,32 @@ function queryNumber(name: string, fallback: number): number {
  * Overridable from the URL because the right value is a memory and frame-time
  * question that has to be measured against a real GPU, not reasoned about: at
  * eight voxels per metre a chunk holds far more geometry than it did at one.
+ *
+ * Measured on an Intel Iris Plus (ICL GT2), converged, camera pinned:
+ *
+ *   radius  reach   frame   fps   triangles   heap
+ *       8    32 m   16.7ms   60       0.59M   151 MB
+ *      12    48 m   16.7ms   60       1.33M   311 MB
+ *      16    64 m   16.7ms   60       2.26M   660 MB
+ *
+ * All three sit on the vsync ceiling, so the ceiling here is *memory*, not the
+ * GPU: every resident chunk holds its voxel data long after it has been meshed,
+ * and 16 is where that stops being comfortable in a browser tab. Going wider
+ * wants distant chunks to drop their voxels and regenerate on approach, at which
+ * point worldgen throughput becomes the limit instead — flying fast already
+ * outruns it.
+ *
+ * This was 12 while `cull` rebuilt its state every frame, which put radius 12 at
+ * 9.2 fps and made anything above 8 unusable. That is fixed in ChunkCuller.
  */
-const STREAM_RADIUS = queryNumber("radius", 12);
+const STREAM_RADIUS = queryNumber("radius", 16);
 /**
  * Vertical reach is deliberately shorter than the horizontal. The resident set
- * is a sphere by default, and a full sphere at radius 12 is ~7,200 sub-chunks;
- * clamping to +-4 brings it to ~3,900, which is what the engine carried before
- * the rescale. Sixteen metres up and down covers surface relief, and the window
- * follows the player down into caves.
+ * is a sphere by default, so its cost grows with the cube of the reach rather
+ * than the square; clamping the vertical span is what keeps a wide horizon
+ * affordable. At radius 16 this yields 9,833 sub-chunks against the ~34,000 a
+ * full sphere would want. Twenty-four metres up and down covers surface relief,
+ * and the window follows the player down into caves.
  */
 const STREAM_VERTICAL_RADIUS = queryNumber("verticalRadius", 6);
 
