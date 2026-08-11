@@ -165,7 +165,7 @@ export class ChunkStreamer {
   /** Current culling stats without advancing the load/mesh/upload pipeline. */
   visibility(camera: THREE.Camera): CullingStats {
     if (this.disposed) throw new Error("chunk streamer is disposed");
-    return this.culler.cull(camera, this.resident.values());
+    return this.culler.cull(camera);
   }
 
   /** Call once per animation frame. Upload work is capped by count and elapsed time. */
@@ -181,7 +181,7 @@ export class ChunkStreamer {
     this.startLoads();
     this.startMeshes();
     this.uploadMeshes();
-    return this.culler.cull(camera, this.resident.values());
+    return this.culler.cull(camera);
   }
 
   dispose(): void {
@@ -194,6 +194,7 @@ export class ChunkStreamer {
       this.loader.unload?.(resident.position, resident.chunk);
     }
     this.resident.clear();
+    this.culler.reset();
     this.desired.clear();
     this.loadQueue.length = 0;
     this.remeshQueue.length = 0;
@@ -256,6 +257,7 @@ export class ChunkStreamer {
       if (next.has(key)) continue;
       this.disposeResident(resident);
       this.resident.delete(key);
+      this.culler.noteEvicted(resident.position);
       this.world.unloadChunk(resident.position);
       this.loader.unload?.(resident.position, resident.chunk);
       this.remeshQueued.delete(key);
@@ -310,19 +312,22 @@ export class ChunkStreamer {
           );
           object.frustumCulled = false;
           this.scene.add(object);
-          this.resident.set(key, {
+          const record = {
             position: request.position,
             chunk,
             object,
             connectivity: new Uint8Array(6),
             drawCallCount: 0,
             meshVersion: 0,
-          });
+          };
+          this.resident.set(key, record);
+          this.culler.noteResident(record);
           this.loadAttempts.delete(key);
           this.queueRemesh(key);
           this.queueLoadedNeighbours(request.position);
         } catch (error) {
           this.resident.delete(key);
+          this.culler.noteEvicted(request.position);
           if (object) this.scene.remove(object);
           try {
             this.world.unloadChunk(request.position);
@@ -413,6 +418,7 @@ export class ChunkStreamer {
       }
       resident.connectivity = upload.result.connectivity;
       resident.drawCallCount = drawCalls;
+      this.culler.noteMeshChanged();
     }
   }
 

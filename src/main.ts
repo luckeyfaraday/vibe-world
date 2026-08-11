@@ -604,6 +604,12 @@ const gpuRenderer = debugRenderer
       activeMeshes: meshWorkers.pending,
       visible: stats.visibleChunks,
       visibleDrawCalls: stats.visibleDrawCalls,
+      // What the GPU was actually asked to do last frame, as opposed to what is
+      // resident. Draw-call count alone did not explain why frame cost grows
+      // faster than the resident set does.
+      triangles: renderer.info.render.triangles,
+      drawCalls: renderer.info.render.calls,
+      geometries: renderer.info.memory.geometries,
       view: benchmarkView,
       bootError: bootFailure,
     };
